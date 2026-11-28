@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.18.0] - 2026-11-28
+
+### Features
+
+* **cli,auth,config,pool,server:** v3.18.5 — multi-account durability, CLI TIER/quota columns, history-budget derivation, worker race fix ([5953770](https://github.com/shukoilab/agy-gateway/commit/59537702ad6a2ab76d74a17e865bc9c079f618e7))
+
 ## [3.18.5] - 2026-11-28
 
 ### Features
