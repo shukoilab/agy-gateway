@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -312,7 +313,11 @@ func callSetConfigOption(ctx context.Context, worker *pool.Worker, sessionID, co
 	var result struct {
 		ConfigOptions []acp.SessionConfigOption `json:"configOptions"`
 	}
-	if err := worker.Transport.Call(callCtx, "session/set_config_option", acp.SetConfigOptionParams{
+	transport := worker.Transport()
+	if transport == nil {
+		return nil, errors.New("worker has no active transport")
+	}
+	if err := transport.Call(callCtx, "session/set_config_option", acp.SetConfigOptionParams{
 		SessionID: sessionID,
 		ConfigID:  configID,
 		Value:     value,

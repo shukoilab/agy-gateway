@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agy-gateway/internal/config"
@@ -181,6 +182,15 @@ type Manager struct {
 	// @invariants Guarded by vaultMu; empty means "unknown", which must render as unknown and never
 	// as "free" (upstream omits `plan` when quota is unavailable). Never consulted by eligibility.
 	plans map[string]string
+
+	// plansAttempted records that the plan read has been tried once in this process.
+	//
+	// @purpose Lets EnsurePlans serve callers that never run the daemon boot sequence exactly once.
+	// @rationale `planLabelFor` answers only from the cache; the standalone CLI had no path that filled
+	// it, so it rendered `Unknown`. A failed attempt still counts, so an unreachable vault cannot make
+	// every listing pay the subprocess cost.
+	// @invariants Atomic; never reset.
+	plansAttempted atomic.Bool
 }
 
 // NewManager creates an initialized Account Manager.
@@ -423,6 +433,32 @@ func (m *Manager) RefreshPlan(ctx context.Context) error {
 	m.accountsMu.Unlock()
 	m.vaultMu.Unlock()
 	return nil
+}
+
+// EnsurePlans populates the plan cache when it has never been read in this process.
+//
+// @purpose Makes a plan label truthful for a caller that did not run the daemon boot sequence.
+// @rationale `planLabelFor` only answers from the cache, and only the daemon boot, the add wizard,
+// `switch` and `rotate` filled it. The standalone `agy-accounts` binary therefore rendered `Unknown`
+// for every account until the operator happened to add or switch one — measured live, while the vault
+// itself reported `plan: "Pro"`. Attempting the read at most once per process keeps the ~1.9 s
+// `list --json` cost off repeated `list` invocations while still recovering the truth on the first one.
+// @preconditions m.cfg is configured.
+// @param ctx Cancellation root for the subprocess.
+// @returns The RefreshPlan error on the first attempt, nil when the cache was already attempted.
+// @throws None directly.
+// @invariants At most one subprocess per process; a failed attempt is not retried, so a broken vault
+// cannot turn every listing into a two-second stall.
+func (m *Manager) EnsurePlans(ctx context.Context) error {
+	if m.plansAttempted.Load() {
+		return nil
+	}
+	// One attempt per process, even when it fails: the vault being unreachable must not turn every
+	// listing into a two-second stall.
+	if !m.plansAttempted.CompareAndSwap(false, true) {
+		return nil
+	}
+	return m.RefreshPlan(ctx)
 }
 
 // planLabelFor returns the cached display label for an account id.

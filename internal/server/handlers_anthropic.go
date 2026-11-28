@@ -64,7 +64,8 @@ func NewAnthropicHandlers(
 		modelRegistry:  modelRegistry,
 		loopbackServer: loopbackServer,
 		toolSockets:    mcp.NewSocketServer(loopbackServer, logger),
-		translator: anthropic.NewTranslatorWithBudget(cfg.Execution.MaxHistoryTokens).
+		translator: anthropic.NewTranslatorWithWindowFraction(
+			cfg.Execution.MaxHistoryTokens, cfg.Execution.HistoryWindowFraction).
 			WithMedia(media.NewResolver(mediaConfig(cfg))),
 		logger: logger.With("component", "anthropic-handlers"),
 	}
@@ -173,13 +174,16 @@ func (h *AnthropicHandlers) HandleMessages(w http.ResponseWriter, r *http.Reques
 	if delimiter == "" {
 		delimiter = "tool_call"
 	}
-	systemPrompt, promptBlocks, mediaErr := h.translator.TranslateWithMedia(r.Context(), &req, delimiter)
+	translator := h.translator.BoundFor(modelEntry.ContextWindow)
+	systemPrompt, promptBlocks, mediaErr := translator.
+		TranslateWithMedia(r.Context(), &req, delimiter)
 	if mediaErr != nil {
 		h.writeAnthropicError(w, mediaErrorStatus(mediaErr),
 			"invalid_request_error", fmt.Sprintf("Invalid image input: %v", mediaErr))
 		return
 	}
 
+	// Logged per request so an operator can see which window the history was sized against.
 	h.logger.Debug("anthropic message request received",
 		"model", req.Model,
 		"stream", req.Stream,
@@ -187,6 +191,8 @@ func (h *AnthropicHandlers) HandleMessages(w http.ResponseWriter, r *http.Reques
 		"toolsCount", len(req.Tools),
 		"systemPromptLen", len(systemPrompt),
 		"promptBlocksCount", len(promptBlocks),
+		"contextWindow", modelEntry.ContextWindow,
+		"historyBudgetTokens", translator.HistoryBudgetTokens(),
 	)
 
 	// Map Anthropic thinking config to ACP thought level

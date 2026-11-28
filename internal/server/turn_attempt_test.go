@@ -40,7 +40,7 @@ func newTurnAttemptTestWorker(t *testing.T, cfg *config.Config, onPrompt func(io
 		if err != nil {
 			return err
 		}
-		w.Process = proc
+		w.SetRuntime(proc, nil)
 		return nil
 	}
 	if err := w.Start(context.Background()); err != nil {
@@ -49,7 +49,7 @@ func newTurnAttemptTestWorker(t *testing.T, cfg *config.Config, onPrompt func(io
 
 	outReader, outWriter := io.Pipe()
 	inReader, inWriter := io.Pipe()
-	w.Transport = acp.NewTransport(outWriter, inReader, 134217728, nil)
+	w.SetRuntime(w.RuntimeProcess(), acp.NewTransport(outWriter, inReader, 134217728, nil))
 
 	go func() {
 		scanner := bufio.NewScanner(outReader)

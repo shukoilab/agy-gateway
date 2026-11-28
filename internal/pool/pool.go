@@ -779,7 +779,7 @@ func (p *Pool) Acquire(ctx context.Context, model string, requiresPaidTier bool)
 			}
 
 			// Check if process is alive; if dead or unstarted, restart
-			if w.Process == nil || !w.Process.IsRunning() {
+			if proc := w.RuntimeProcess(); proc == nil || !proc.IsRunning() {
 				p.log().Info("restarting inactive worker before lease", "workerID", w.ID)
 				if err := w.Start(timeoutCtx); err != nil {
 					p.log().Error("failed to restart worker", "workerID", w.ID, "err", err)
@@ -792,7 +792,7 @@ func (p *Pool) Acquire(ctx context.Context, model string, requiresPaidTier bool)
 				}
 			}
 
-			w.LastActive = time.Now()
+			w.Touch()
 			w.RequestCount.Add(1)
 			// Record the lease so `last_used` reports real traffic rather than the last vault sync.
 			// Throttled inside the manager to one write per account per second: this is the hot path
@@ -1031,7 +1031,7 @@ func (p *Pool) Release(w *Worker) {
 		// Check if recycling is mandated
 		tainted := w.TaintedForRecycle.Load()
 		requestCeiling := p.cfg.Pool.MaxRequestsPerWorker > 0 && w.RequestCount.Load() >= int64(p.cfg.Pool.MaxRequestsPerWorker)
-		uptimeCeiling := p.cfg.Pool.MaxWorkerUptime > 0 && time.Since(w.CreatedAt) >= p.cfg.Pool.MaxWorkerUptime
+		uptimeCeiling := p.cfg.Pool.MaxWorkerUptime > 0 && time.Since(w.CreatedAt()) >= p.cfg.Pool.MaxWorkerUptime
 		shouldRecycle := tainted || requestCeiling || uptimeCeiling
 
 		if shouldRecycle {
@@ -1052,7 +1052,7 @@ func (p *Pool) Release(w *Worker) {
 			// Reset worker state
 			w.TaintedForRecycle.Store(false)
 			w.RequestCount.Store(0)
-			w.CreatedAt = time.Now()
+			w.ResetUptime()
 
 			startCtx, cancel := context.WithTimeout(context.Background(), p.cfg.Pool.HandshakeTimeout*2)
 			defer cancel()

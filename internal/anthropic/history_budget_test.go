@@ -103,3 +103,91 @@ func TestAnthropic_PairOrderPreserved(t *testing.T) {
 		t.Fatalf("pair order broken: c1=%d c2=%d r1=%d r2=%d", c1, c2, r1, r2)
 	}
 }
+
+// TestAnthropic_WindowDerivedBudgetKeepsFullFidelity pins S1 on the Anthropic path: when the model's
+// own window can hold the history, nothing is compacted and no turn is dropped.
+func TestAnthropic_WindowDerivedBudgetKeepsFullFidelity(t *testing.T) {
+	const turns = 60
+	req := buildLongAnthropicRequest(turns, 3000)
+	tr := NewTranslatorWithWindowFraction(0, 0.8).BoundFor(1048576)
+
+	_, blocks := tr.Translate(req, "")
+	prompt := blocks[0].Text
+
+	if strings.Contains(prompt, "chars omitted") {
+		t.Error("a 1M-token window must hold this history without compacting a single result")
+	}
+	if strings.Contains(prompt, "Earlier conversation omitted") {
+		t.Error("no turn may be dropped when the window can hold everything")
+	}
+	if got := strings.Count(prompt, "Tool Output (id: "); got != turns {
+		t.Errorf("tool results = %d, want %d", got, turns)
+	}
+}
+
+// TestAnthropic_SmallerWindowCompactsWithoutDropping pins S3 on the Anthropic path: a tighter window
+// compacts tool output rather than deleting the turns that carry the agent's own conclusions.
+func TestAnthropic_SmallerWindowCompactsWithoutDropping(t *testing.T) {
+	const turns = 60
+	req := buildLongAnthropicRequest(turns, 3000)
+	tr := NewTranslatorWithWindowFraction(0, 0.8).BoundFor(200000)
+
+	_, blocks := tr.Translate(req, "")
+	prompt := blocks[0].Text
+
+	if strings.Contains(prompt, "Earlier conversation omitted") {
+		t.Error("compaction must prevent turn dropping")
+	}
+	if got := strings.Count(prompt, "Tool Output (id: "); got != turns {
+		t.Errorf("tool results = %d, want %d", got, turns)
+	}
+	if tokens := len(prompt) / 4; tokens > tr.historyBudget() {
+		t.Errorf("prompt = %d tokens, budget = %d", tokens, tr.historyBudget())
+	}
+}
+
+// TestAnthropic_OversizedResultStillBounded pins S4 on the Anthropic path.
+func TestAnthropic_OversizedResultStillBounded(t *testing.T) {
+	req := &MessageRequest{Model: "claude", Messages: []Message{
+		{Role: "user", Content: MessageContent{Text: "find the needle"}},
+		{Role: "assistant", Content: MessageContent{Blocks: []ContentBlock{{
+			Type: "tool_use", ID: "big", Name: "bash",
+			Input: json.RawMessage(`{"command":"cat huge.log"}`),
+		}}}},
+		{Role: "user", Content: MessageContent{Blocks: []ContentBlock{{
+			Type: "tool_result", ToolUseID: "big",
+			Content: "HEAD-MARKER\n" + strings.Repeat("filler payload\n", 200_000) + "\nTAIL-MARKER",
+		}}}},
+		{Role: "user", Content: MessageContent{Text: "what did you find?"}},
+	}}
+	tr := NewTranslatorWithWindowFraction(0, 0.8).BoundFor(128000)
+	_, blocks := tr.Translate(req, "")
+	prompt := blocks[0].Text
+
+	if tokens := len(prompt) / 4; tokens > tr.historyBudget() {
+		t.Errorf("prompt = %d tokens exceeds the %d budget", tokens, tr.historyBudget())
+	}
+	if !strings.Contains(prompt, "chars omitted") {
+		t.Error("the oversized result must be compacted, not forwarded whole")
+	}
+	if !strings.Contains(prompt, "find the needle") || !strings.Contains(prompt, "what did you find?") {
+		t.Error("compaction must not cost the conversation its turns")
+	}
+}
+
+// TestAnthropic_ExplicitBudgetStillWins pins invariant 3 on the Anthropic path.
+func TestAnthropic_ExplicitBudgetStillWins(t *testing.T) {
+	const turns = 120
+	req := buildLongAnthropicRequest(turns, 3000)
+	tr := NewTranslatorWithWindowFraction(60_000, 0.8).BoundFor(1048576)
+
+	_, blocks := tr.Translate(req, "")
+	prompt := blocks[0].Text
+
+	if !strings.Contains(prompt, "chars omitted") {
+		t.Error("the operator's explicit 60000 must still compact a history this large")
+	}
+	if tokens := len(prompt) / 4; tokens > 60_000 {
+		t.Errorf("prompt = %d tokens, explicit budget = 60000", tokens)
+	}
+}

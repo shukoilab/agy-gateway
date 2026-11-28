@@ -157,6 +157,15 @@ func executeTurnAttempt(
 	}
 	streamParser := openai.NewStreamParser(delimiter)
 
+	// Resolve the transport once for the whole attempt. The worker can be recycled between turns (a
+	// tainted worker is closed and respawned by pool.Release), so reading it per call would let one
+	// attempt span two different transports — cancelling or closing a session on a transport that no
+	// longer serves it. One snapshot also keeps the hot path free of repeated lock acquisitions.
+	transport := worker.Transport()
+	if transport == nil {
+		return result, errors.New("worker has no active transport")
+	}
+
 	var (
 		mu       sync.Mutex
 		text     strings.Builder
@@ -259,7 +268,7 @@ func executeTurnAttempt(
 			cancelTimerMu.Lock()
 			cancelSent = true
 			cancelTimerMu.Unlock()
-			_ = worker.Transport.Notify("session/cancel", acp.SessionCancelParams{SessionID: sessionID})
+			_ = transport.Notify("session/cancel", acp.SessionCancelParams{SessionID: sessionID})
 			cancelTimerMu.Lock()
 			cancelTimer = NewTurnTimer(cfg.MCP.ClientToolCalling.ToolCallCollectWindow, cancelPrompt)
 			cancelTimerMu.Unlock()
@@ -284,7 +293,7 @@ func executeTurnAttempt(
 	// invocations. SetUpdateListener(nil) only prevents *future* invocations: a callback that already
 	// copied the function pointer under RLock keeps running, and would otherwise mutate the result
 	// after the snapshot (or emit a content block after message_stop).
-	worker.Transport.SetUpdateListener(func(update acp.SessionUpdateParams) {
+	transport.SetUpdateListener(func(update acp.SessionUpdateParams) {
 		bar.Lock()
 		defer bar.Unlock()
 		// A transport goroutine may already hold the listener pointer when we clear it, so a late
@@ -421,7 +430,7 @@ func executeTurnAttempt(
 			}
 		}
 	})
-	defer worker.Transport.SetUpdateListener(nil)
+	defer transport.SetUpdateListener(nil)
 
 	// Drain every intercepted call for the whole turn. The previous implementation read exactly one
 	// and returned, silently discarding multi-tool turns that agy really produces.
@@ -486,7 +495,7 @@ func executeTurnAttempt(
 	var promptResult acp.PromptResult
 	promptStart = time.Now()
 	telemetry.DefaultMetrics.PromptsStarted.Add(1)
-	callErr := worker.Transport.Call(promptCtx, "session/prompt", acp.PromptParams{
+	callErr := transport.Call(promptCtx, "session/prompt", acp.PromptParams{
 		SessionID: sessionID,
 		Prompt:    in.PromptBlocks,
 	}, &promptResult)
@@ -508,7 +517,7 @@ func executeTurnAttempt(
 	// the loopback channel and join its drainer (which must not be blocked on `bar`), and only then
 	// take `bar` — which waits out any listener invocation already in flight.
 	late.Store(true)
-	worker.Transport.SetUpdateListener(nil)
+	transport.SetUpdateListener(nil)
 	// Signal (not close) the drainer: the loopback session outlives this attempt.
 	close(drainStop)
 	drainWG.Wait()
@@ -642,6 +651,14 @@ func setupACPSession(
 	sessCtx, cancelSess := context.WithTimeout(ctx, cfg.Pool.HandshakeTimeout)
 	defer cancelSess()
 
+	// One transport for the whole session lifecycle. The worker can be recycled between turns, so
+	// resolving it once guarantees session/new, the handlers, and the close all target the same
+	// process rather than one that has already been replaced.
+	transport := worker.Transport()
+	if transport == nil {
+		return "", nil, nil, "", errors.New("worker has no active transport")
+	}
+
 	// Publish the client-tool endpoint BEFORE session/new. agy spawns the stdio bridge while completing
 	// the handshake, so a socket created afterwards races the MCP initialise and surfaces as a failed
 	// tool registry.
@@ -678,14 +695,14 @@ func setupACPSession(
 	})
 
 	var newResult acp.SessionNewResult
-	if err := worker.Transport.Call(sessCtx, "session/new", newParams, &newResult); err != nil {
+	if err := transport.Call(sessCtx, "session/new", newParams, &newResult); err != nil {
 		var respErr *acp.ResponseError
 		if errors.As(err, &respErr) && respErr.Code == acp.ErrCodeAuthRequired {
 			if sleepErr := sleepCtx(sessCtx, time.Second); sleepErr != nil {
 				closeToolSocket()
 				return "", nil, nil, "", sleepErr
 			}
-			err = worker.Transport.Call(sessCtx, "session/new", newParams, &newResult)
+			err = transport.Call(sessCtx, "session/new", newParams, &newResult)
 		}
 		if err != nil {
 			closeToolSocket()
@@ -700,7 +717,7 @@ func setupACPSession(
 	// Declare which directories this session may touch. The fs handlers refuse every path outside
 	// these roots, so registering them is what makes the advertised fs capability safe rather than an
 	// arbitrary file read/write primitive for a remote harness.
-	if handlers := worker.Transport.Handlers(); handlers != nil {
+	if handlers := transport.Handlers(); handlers != nil {
 		roots := make([]string, 0, len(newParams.AdditionalDirectories)+1)
 		// Use the session's actual CWD, not the worker's default: a per-conversation subdirectory is
 		// where the agent will read and write, so it must be inside the roots the fs handlers allow.
@@ -716,17 +733,17 @@ func setupACPSession(
 		// Drains and closes the client-tool socket first: the bridge's in-flight tools/call must reach
 		// the registry, and the child must observe EOF instead of a rejected request.
 		closeToolSocket()
-		if handlers := worker.Transport.Handlers(); handlers != nil {
+		if handlers := transport.Handlers(); handlers != nil {
 			// Kills any terminal the turn started and forgets the roots.
 			handlers.UnregisterSession(newResult.SessionID)
 		}
 		telemetry.DefaultMetrics.SessionsClosed.Add(1)
-		if !worker.Capabilities.SupportsSessionClose {
+		if !worker.Capabilities().SupportsSessionClose {
 			return
 		}
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancelClose()
-		err := worker.Transport.Call(closeCtx, "session/close", acp.SessionCloseParams{SessionID: newResult.SessionID}, nil)
+		err := transport.Call(closeCtx, "session/close", acp.SessionCloseParams{SessionID: newResult.SessionID}, nil)
 		var respErr *acp.ResponseError
 		if err != nil && !(errors.As(err, &respErr) && respErr.Code == acp.ErrCodeResourceNotFound) {
 			logger.Debug("session/close reported an error", "sessionId", newResult.SessionID, "err", err)

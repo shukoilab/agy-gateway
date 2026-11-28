@@ -27,66 +27,11 @@ func EstimatePromptTokens(s string) int {
 // read, the command it just ran). Compacting those would recreate the original failure.
 const KeepIntactToolResults = 4
 
-// ToolResultCharsCap derives the per-result character cap from the history budget.
-//
-// @purpose Keeps any single historical tool result from dominating the budget.
-// @rationale A quarter of the token budget, expressed in characters, is large enough for a real
-// file read yet small enough that a binary dump cannot crowd out the rest of the conversation.
-// @param maxTokens the history budget in estimated tokens; <= 0 disables compaction.
-// @returns the per-result character cap, or 0 when the budget is disabled.
-func ToolResultCharsCap(maxTokens int) int {
-	if maxTokens <= 0 {
-		return 0
-	}
-	return maxTokens / 4
-}
-
 // minToolResultChars is the smallest per-result character cap worth keeping.
 //
 // @rationale Below this a tool result is reduced to its first line, which no longer identifies what
 // the call returned. At that point dropping the oldest turns is the only remaining option.
 const minToolResultChars = 400
-
-// FitToolResultChars picks a per-result character cap that lets every turn fit the budget.
-//
-// @purpose Replaces "compact a little, then delete whole turns" with "compact enough to keep every
-// turn".
-// @rationale Dropping turns was the real cause of the repeated-call loop: a 156-turn session lost 94
-// assistant turns, including the operating instructions and the model's own prior analysis, so it
-// re-read the same files forever. Tool results are 92% of such a transcript, so scaling their cap is
-// enough to fit the budget without discarding a single turn (measured: 648 KB of tool output fits in
-// 55 K estimated tokens at an 800-character cap).
-// @preconditions overheadChars describes the rendered text outside tool result bodies.
-// @param overheadChars Characters the prompt occupies with everything except tool result bodies.
-// @param toolResults Number of tool results that will be compacted.
-// @param maxTokens History budget in estimated tokens; <= 0 disables compaction.
-// @returns A cap in [minToolResultChars, ToolResultCharsCap(maxTokens)], or 0 when compaction is
-// disabled or when even the minimum cap cannot fit the budget (caller then falls back to dropping).
-// @throws None.
-// @invariants O(1); never returns a cap larger than the flat per-result allowance.
-func FitToolResultChars(overheadChars, toolResults, maxTokens int) int {
-	if maxTokens <= 0 {
-		return 0
-	}
-	// Hold back a tenth of the budget. EstimatePromptTokens assumes 4 characters per token, which is
-	// optimistic for non-ASCII text and for tool output full of short tokens and punctuation; without
-	// the reserve an estimate that fits still overflows the real context window.
-	available := maxTokens*4/10*9 - overheadChars
-	if toolResults <= 0 {
-		if available >= 0 {
-			return ToolResultCharsCap(maxTokens)
-		}
-		return 0
-	}
-	limit := available / toolResults
-	if limit > ToolResultCharsCap(maxTokens) {
-		limit = ToolResultCharsCap(maxTokens)
-	}
-	if limit < minToolResultChars {
-		return 0
-	}
-	return limit
-}
 
 // CompactToolOutput truncates one tool result body, keeping its head and tail.
 //
@@ -265,4 +210,225 @@ func BoundChunks(chunks []HistoryChunk, maxTokens int) string {
 		// Nothing fits: hand back the newest chunk rather than an empty prompt.
 		return chunks[len(chunks)-1].Text
 	}
+}
+
+// FallbackWindowTokens is the conservative context window assumed when the model is unknown.
+//
+// @purpose Keeps the history bound in force when the registry has no entry for the requested model.
+// @rationale Returning 0 for an unknown model would silently disable bounding, which is the
+// pathological-histories failure the bound exists to prevent. The smallest window the catalog can
+// advertise is 128K (GPT family); assuming it means an unknown model is treated no more generously than
+// the tightest known one, so an operator is never surprised by an unbounded prompt.
+const FallbackWindowTokens = 128000
+
+// HistoryBudget resolves the token budget for one request's rendered history.
+//
+// @purpose Gives both translators one rule for turning a model window into a history budget, so the
+// bound can never be a constant unrelated to the model that will read the prompt.
+// @rationale The shipped fixed 60 000 cut a real 115-message session to 43% of itself and truncated
+// every tool result to ~1.1 KB, which made the agent re-read the same file 16 times instead of
+// continuing. Deriving the budget from the window the model actually advertises removes that class of
+// failure, while an explicit operator setting still wins so nobody loses control.
+// @preconditions fraction is in (0,1]. Configuration validation enforces that range; a value outside
+// it means the caller never resolved a window, and only the explicit budget is honoured.
+// @param window the model's context window in tokens; <= 0 means "unknown" and falls back to
+// FallbackWindowTokens so the bound stays in force.
+// @param explicit a configured budget; > 0 always wins (0 means "derive").
+// @param fraction share of the window to use when deriving.
+// @returns the token budget; 0 only when the caller asked for no bound at all.
+// @throws None.
+// @invariants O(1); never negative; an explicit budget is returned verbatim.
+func HistoryBudget(window, explicit int, fraction float64) int {
+	if explicit > 0 {
+		return explicit
+	}
+	if window <= 0 {
+		window = FallbackWindowTokens
+	}
+	if fraction <= 0 || fraction > 1 {
+		// No usable fraction: honour only what the operator stated rather than invent a share of the
+		// window. Config validation makes this unreachable in production.
+		return explicit
+	}
+	return int(float64(window) * fraction)
+}
+
+// ToolResultCaps is the resolved compaction plan for one rendered history.
+//
+// @purpose Splits one budget between the results that must stay verbatim and the ones that may be
+// compacted, so neither group can starve the other.
+// @rationale The two groups were sized independently: the newest results were charged against the
+// overhead in full and exempted from compaction. A single pathological newest result (a 2.4 MB log
+// dump) therefore drove the remaining allowance negative, and the fallback then dropped every turn —
+// measured: a 4-message conversation rendered as 105 characters. Giving the verbatim group at most half
+// the allowance and compacting it only when it cannot fit alone keeps the conversation alive.
+// @invariants Both caps are 0 only when the budget is disabled. Whenever a budget is configured and a
+// group is non-empty, its cap is at least MinToolResultChars, so no result is ever forwarded whole.
+type ToolResultCaps struct {
+	// IntactCap is the largest size a verbatim result may keep, or 0 when even that cannot fit.
+	IntactCap int
+	// CompactCap is the largest size a compactable result may keep, or 0 when none can be compacted.
+	CompactCap int
+}
+
+// MinToolResultChars exposes the floor the planner applies.
+//
+// @purpose Lets translators report the same threshold the planner used.
+// @returns the minimum per-result character cap worth keeping.
+// @invariants O(1).
+func MinToolResultChars() int { return minToolResultChars }
+
+// PlanToolResultCaps resolves both caps from one budget.
+//
+// @purpose One place decides how a budget is shared, so the two providers cannot drift.
+// @rationale See ToolResultCaps: charging verbatim bodies fully against the overhead is what let one
+// huge result destroy an otherwise small conversation.
+// @preconditions intactSizes and compactableSizes hold character lengths only (bodies, not wrappers).
+// @param overheadChars characters consumed by everything except tool result bodies.
+// @param intactSizes body lengths of the results that should stay verbatim.
+// @param compactableSizes body lengths of the results that may be compacted.
+// @param maxTokens history budget; <= 0 disables all compaction.
+// @returns the two caps.
+// @throws None.
+// @invariants O(n log maxSize); each group's retained bytes are bounded by its share of the allowance
+// (the minimum-result floor can only push a group past it when the budget cannot fit even that).
+func PlanToolResultCaps(overheadChars int, intactSizes, compactableSizes []int, maxTokens int) ToolResultCaps {
+	if maxTokens <= 0 {
+		return ToolResultCaps{}
+	}
+	// Hold back a tenth of the budget: EstimatePromptTokens assumes 4 characters per token, which is
+	// optimistic for punctuation-heavy tool output.
+	available := maxTokens*4/10*9 - overheadChars
+	if available <= 0 {
+		return ToolResultCaps{}
+	}
+
+	intactTotal := sumInts(intactSizes)
+	// Verbatim results may claim at most half, so a single enormous one cannot consume the whole budget
+	// and leave the conversation with nothing.
+	intactAllowance := available
+	if len(intactSizes) > 0 && intactTotal > available/2 {
+		intactAllowance = available / 2
+	}
+	intactCap := 0
+	if len(intactSizes) > 0 {
+		maxIntact := maxOf(intactSizes)
+		if intactTotal <= intactAllowance {
+			intactCap = maxIntact // every verbatim result fits: keep them all whole
+		} else {
+			intactCap = intactAllowance / len(intactSizes)
+			if intactCap < minToolResultChars {
+				intactCap = 0
+			}
+		}
+	}
+
+	// A cap of 0 means "leave the body untouched" to CompactToolOutput, which is the opposite of what a
+	// constrained budget needs: the result would be forwarded at full size and only turn dropping could
+	// reclaim the space — dropping the very turn that holds it. Flooring at the minimum that still
+	// identifies a result makes the guarantee unconditional: whenever a budget is configured, every
+	// tool result is bounded.
+	if len(intactSizes) > 0 && intactCap < minToolResultChars {
+		intactCap = minToolResultChars
+	}
+	remaining := available - retainedBytes(intactSizes, intactCap)
+	compactCap := fitCap(remaining, compactableSizes)
+	if len(compactableSizes) > 0 && compactCap < minToolResultChars {
+		compactCap = minToolResultChars
+	}
+
+	return ToolResultCaps{
+		IntactCap:  intactCap,
+		CompactCap: compactCap,
+	}
+}
+
+// retainedBytes is how many bytes a group keeps under a cap (a cap of 0 keeps nothing).
+//
+// @purpose Measures the exact quantity the budget constrains, for a skewed size distribution.
+// @rationale A flat cap derived from the mean truncates results the budget could hold intact: measured
+// on a real session it discarded 42 results that fit.
+// @preconditions cap >= 0.
+// @param sizes body lengths.
+// @param cap largest retained size; 0 keeps nothing.
+// @returns total retained characters.
+// @invariants O(len(sizes)).
+func retainedBytes(sizes []int, capChars int) int {
+	total := 0
+	for _, s := range sizes {
+		if s < capChars {
+			total += s
+		} else {
+			total += capChars
+		}
+	}
+	return total
+}
+
+// fitCap finds the largest cap whose retained bytes fit the allowance.
+//
+// @purpose Applies the water-filling rule to one group of sizes.
+// @rationale Compacting every result down to the mean is unnecessary work and loses information the
+// budget could have kept; solving for the actual retained bytes keeps the maximum.
+// @preconditions allowance may be any sign.
+// @param allowance characters available for this group.
+// @param sizes body lengths.
+// @returns the cap, or 0 when even the minimum cannot fit (caller falls back to dropping turns).
+// @invariants O(n log maxSize).
+func fitCap(allowance int, sizes []int) int {
+	if allowance <= 0 || len(sizes) == 0 {
+		return 0
+	}
+	if retainedBytes(sizes, maxOf(sizes)) <= allowance {
+		// Everything fits as-is. Return the largest body so no result is altered.
+		return maxOf(sizes)
+	}
+	lo, hi, best := minToolResultChars, maxOf(sizes), 0
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		if retainedBytes(sizes, mid) <= allowance {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best
+}
+
+// maxOf returns the largest element, or 0 for an empty slice.
+//
+// @purpose Keeps the planner readable.
+// @invariants O(n); 0 for nil.
+func maxOf(v []int) int {
+	m := 0
+	for _, x := range v {
+		if x > m {
+			m = x
+		}
+	}
+	return m
+}
+
+// maxInt returns the larger of two ints.
+//
+// @purpose Keeps the planner readable without a generic helper.
+// @invariants O(1).
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// sumInts totals a slice.
+//
+// @purpose Keeps the planner readable.
+// @invariants O(n); 0 for nil.
+func sumInts(v []int) int {
+	t := 0
+	for _, x := range v {
+		t += x
+	}
+	return t
 }

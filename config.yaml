@@ -51,11 +51,18 @@ execution:
   retry_initial_backoff: "500ms"
   retry_max_backoff: "10s"
   # Bound on the conversation history forwarded to agy per turn (estimated tokens, ~4 chars each).
-  # Above ~100K tokens the agent stops converging and repeats the same tool calls, so the budget is
-  # enforced by compacting oldest tool results first — keeping the head and tail of each — which
-  # preserves every assistant turn. Whole turns are only dropped when prose alone exceeds the budget,
-  # and then the opening turn and the newest turns are kept. 0 disables the bound.
-  max_history_tokens: 60000
+  # Estimated-token budget for the history forwarded per turn. 0 (the default) derives it from the
+  # context window the served model advertises, times history_window_fraction — so a 1M-token model
+  # keeps a long agentic session at full fidelity and a 128K model compacts only what it must. A
+  # non-zero value is an explicit override and always wins.
+  #
+  # Whenever a budget is in force, excess is absorbed by compacting tool results head-and-tail with an
+  # omission marker; whole turns are dropped only if the prose alone cannot fit, and then the opening
+  # turn and the newest turns are kept. Compaction is what keeps the agent's own conclusions, so it
+  # does not re-read the same files.
+  max_history_tokens: 0
+  # Share of the model window used when max_history_tokens is 0. Must be in (0, 1].
+  history_window_fraction: 0.8
   # ACP can only set model, thought_level and mode, so every other sampling parameter a client
   # sends (temperature, top_p, max_tokens, ...) is structurally absent upstream. "ignore" accepts
   # them and names them in the X-Agy-Ignored-Params response header; "reject" answers a

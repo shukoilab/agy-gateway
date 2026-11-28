@@ -90,6 +90,15 @@ type BinariesConfig struct {
 	AgyAuthPath   string `yaml:"agy_auth_path"`
 }
 
+// DefaultHistoryWindowFraction is the share of a model's context window the rendered history may
+// occupy when execution.max_history_tokens is 0.
+//
+// @purpose Leaves room for the system prompt `agy` adds, its tool schemas, and the model's output.
+// @rationale The gateway only sizes the conversation; everything else in the real prompt is added
+// upstream. 0.8 keeps a full-fidelity history (a measured 109 814 estimated tokens) far inside a
+// 1 048 576-token window while still bounding a pathological one.
+const DefaultHistoryWindowFraction = 0.8
+
 // ExecutionConfig controls per-turn agent behaviour.
 //
 // @purpose Groups the policies that shape how one inference turn is executed.
@@ -104,13 +113,18 @@ type ExecutionConfig struct {
 	MaxRetries                 int           `yaml:"max_retries"`
 	RetryInitialBackoff        time.Duration `yaml:"retry_initial_backoff"`
 	RetryMaxBackoff            time.Duration `yaml:"retry_max_backoff"`
-	// MaxHistoryTokens bounds the conversational history forwarded to the agent per turn. Above
-	// ~100K estimated tokens the agent stops converging and re-issues the same tool calls, so the
-	// budget is enforced by compacting the oldest tool results first (head and tail kept), which
-	// preserves every assistant turn — dropping turns is what made a long session forget its own
-	// analysis. Whole turns are dropped only when the prose alone exceeds the budget, and then the
-	// opening turn and the newest turns are kept. 0 disables the bound.
+	// MaxHistoryTokens is an explicit, model-independent budget for the conversational history
+	// forwarded per turn. 0 (the default) derives the budget from the resolved model's context window
+	// instead, which is what makes the bound correct for both a 1M Gemini window and a 200K Claude
+	// one: a fixed 60000 was measured cutting a real 115-message session to 43% of itself, truncating
+	// every historical tool result to ~1.1 KB and making the agent re-read the same file 16 times.
+	// A non-zero value wins over derivation, so an operator who sets a number keeps it. The bound is
+	// enforced by compacting the oldest tool results (head and tail kept), preserving every assistant
+	// turn; whole turns are dropped only when the prose alone exceeds the budget.
 	MaxHistoryTokens int `yaml:"max_history_tokens"`
+	// HistoryWindowFraction is the share of the model's context window the rendered history may
+	// occupy when MaxHistoryTokens is 0.
+	HistoryWindowFraction float64 `yaml:"history_window_fraction"`
 	// UnsupportedParameterPolicy decides what happens to provider parameters that ACP cannot express
 	// (temperature, top_p, stop, penalties, max_tokens, seed, logit_bias, logprobs, …). ACP exposes
 	// only model, thought_level and mode, so those fields can never be honoured; silently accepting
@@ -429,7 +443,8 @@ func DefaultConfig() *Config {
 			MaxRetries:                 3,
 			RetryInitialBackoff:        500 * time.Millisecond,
 			RetryMaxBackoff:            10 * time.Second,
-			MaxHistoryTokens:           60000,
+			MaxHistoryTokens:           0,
+			HistoryWindowFraction:      DefaultHistoryWindowFraction,
 			UnsupportedParameterPolicy: UnsupportedParameterPolicyIgnore,
 		},
 		Identity: IdentityConfig{
@@ -883,6 +898,11 @@ func applyEnvOverrides(cfg *Config) { // 1. Server Overrides
 			cfg.Execution.MaxHistoryTokens = n
 		}
 	}
+	if v := os.Getenv("AGY_GW_HISTORY_WINDOW_FRACTION"); v != "" {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+			cfg.Execution.HistoryWindowFraction = f
+		}
+	}
 
 	// 4b. Identity & capabilities overrides
 	if v := os.Getenv("AGY_GW_IDENTITY_PROFILE"); v != "" {
@@ -1304,6 +1324,10 @@ func validate(cfg *Config) error {
 	}
 	if cfg.Execution.MaxHistoryTokens < 0 {
 		return fmt.Errorf("execution.max_history_tokens must be >= 0, got %d", cfg.Execution.MaxHistoryTokens)
+	}
+	if cfg.Execution.HistoryWindowFraction <= 0 || cfg.Execution.HistoryWindowFraction > 1 {
+		return fmt.Errorf("execution.history_window_fraction must be in (0, 1], got %v",
+			cfg.Execution.HistoryWindowFraction)
 	}
 	if cfg.MCP.ClientToolCalling.MaxClientTools <= 0 || cfg.MCP.ClientToolCalling.MaxClientTools > 1024 {
 		return fmt.Errorf("mcp.client_tool_calling.max_client_tools must be between 1 and 1024, got %d",

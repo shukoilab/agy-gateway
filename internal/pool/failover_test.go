@@ -21,7 +21,7 @@ func createMockWorker(t *testing.T, id int, acc *auth.Account, cfg *config.Confi
 		if err != nil {
 			return err
 		}
-		w.Process = proc
+		w.SetRuntime(proc, nil)
 		return nil
 	}
 	if err := w.Start(context.Background()); err != nil {

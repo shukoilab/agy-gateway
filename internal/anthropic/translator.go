@@ -21,8 +21,18 @@ import (
 // @preconditions req must be non-nil.
 // @invariants Thread-safe, pure deterministic transformation.
 type Translator struct {
-	// maxHistoryTokens bounds the rendered history; 0 disables the bound.
+	// maxHistoryTokens is the configured budget; > 0 always wins, 0 derives from the model window.
 	maxHistoryTokens int
+	// historyFraction is the share of the window used when deriving. Zero means the default.
+	historyFraction float64
+	// budget is the budget resolved for one request, or 0 to derive it.
+	//
+	// @purpose Keeps the shared Translator immutable while sizing each request against its own model.
+	// @rationale One Translator serves every model, but a Claude window is 200K and a Gemini window is
+	// 1M; a single constant cannot bound both honestly. BoundFor returns a shallow copy so concurrent
+	// requests never observe each other's budget.
+	// @invariants Written only by BoundFor on a fresh copy.
+	budget int
 	// media resolves consumer-supplied image references. nil keeps the translator text-only.
 	media *media.Resolver
 }
@@ -39,6 +49,64 @@ func NewTranslator() *Translator {
 // @returns a Translator ready for concurrent use.
 func NewTranslatorWithBudget(maxHistoryTokens int) *Translator {
 	return &Translator{maxHistoryTokens: maxHistoryTokens}
+}
+
+// NewTranslatorWithWindowFraction creates a Translator that derives its budget from the model window.
+//
+// @purpose Supplies the derivation inputs once, per process.
+// @rationale An explicit maxHistoryTokens still wins inside BoundFor; this only adds the
+// window-based fallback so the per-request path stays allocation-only.
+// @preconditions fraction may be out of range; HistoryBudget substitutes the default.
+// @param maxHistoryTokens configured budget; > 0 overrides derivation, 0 derives.
+// @param fraction share of the model window to use when deriving.
+// @returns A Translator ready for concurrent use.
+// @invariants O(1).
+func NewTranslatorWithWindowFraction(maxHistoryTokens int, fraction float64) *Translator {
+	return &Translator{maxHistoryTokens: maxHistoryTokens, historyFraction: fraction}
+}
+
+// BoundFor returns a shallow copy of the translator whose budget is resolved for one model window.
+//
+// @purpose Sizes the rendered history against the model that will read it.
+// @rationale Same reasoning as the OpenAI translator: a fixed budget cannot be correct for both a 1M
+// and a 200K window, and mutating shared state would race across requests.
+// @preconditions t is not nil.
+// @param window the resolved model's context window in tokens; <= 0 means unknown.
+// @returns A translator identical to t except for its resolved budget.
+// @invariants O(1); never mutates t.
+func (t *Translator) BoundFor(window int) *Translator {
+	derived := acp.HistoryBudget(window, t.maxHistoryTokens, t.historyFraction)
+	if derived == t.maxHistoryTokens {
+		return t
+	}
+	cp := *t
+	cp.budget = derived
+	return &cp
+}
+
+// historyBudget is the effective budget for this render.
+//
+// @purpose Collapses the derived and explicit paths so the render consults one number.
+// @rationale 0 must keep meaning "unbounded" for a caller that never resolved a window.
+// @preconditions None.
+// @returns the token budget, where 0 disables bounding.
+// @invariants O(1); pure.
+// HistoryBudgetTokens exposes the budget resolved for this request.
+//
+// @purpose Lets the handler log which window the history was sized against.
+// @rationale A compaction complaint is otherwise indistinguishable from a wrong model window; the
+// resolved number is the one fact that separates them.
+// @preconditions t may be a BoundFor copy.
+// @returns the resolved token budget, or 0 when the bound is disabled.
+// @throws None.
+// @invariants O(1); never mutates.
+func (t *Translator) HistoryBudgetTokens() int { return t.historyBudget() }
+
+func (t *Translator) historyBudget() int {
+	if t.budget > 0 {
+		return t.budget
+	}
+	return t.maxHistoryTokens
 }
 
 // WithMedia attaches an image resolver, enabling Anthropic image blocks to become ACP image blocks.
@@ -148,12 +216,12 @@ func (t *Translator) Translate(req *MessageRequest, _ string) (string, []acp.Pro
 
 	// render produces the whole history with a given per-result cap, so the sizing pass and the real
 	// pass share one code path.
-	render := func(toolCap int) string {
+	render := func(toolCap, intactCap int) string {
 		var historyBuilder strings.Builder
 		for _, msg := range req.Messages {
 			switch strings.ToLower(msg.Role) {
 			case "user":
-				t.formatUserMessage(&historyBuilder, msg, intactToolIDs, toolCap)
+				t.formatUserMessage(&historyBuilder, msg, intactToolIDs, toolCap, intactCap)
 			case "assistant":
 				t.formatAssistantMessage(&historyBuilder, msg)
 			}
@@ -164,18 +232,21 @@ func (t *Translator) Translate(req *MessageRequest, _ string) (string, []acp.Pro
 	// Size the per-result cap so the whole conversation fits the budget WITHOUT dropping turns, using
 	// the same rule as the OpenAI translator: dropping turns is what made long agentic sessions forget
 	// their own analysis and re-read the same files forever.
-	toolCap := 0
-	if t.maxHistoryTokens > 0 {
-		uncompacted := render(0)
-		bodies, count := compactableBodyChars(req.Messages, intactToolIDs)
-		toolCap = acp.FitToolResultChars(len(uncompacted)-bodies, count, t.maxHistoryTokens)
+	budget := t.historyBudget()
+	toolCap, intactCap := 0, 0
+	if budget > 0 {
+		uncompacted := render(0, 0)
+		sizes, bodies := compactableBodyChars(req.Messages, intactToolIDs)
+		intactSizes := intactBodyChars(req.Messages, intactToolIDs)
+		caps := acp.PlanToolResultCaps(len(uncompacted)-bodies-intactTotal(intactSizes), intactSizes, sizes, budget)
+		toolCap, intactCap = caps.CompactCap, caps.IntactCap
 	}
 
-	finalPrompt := render(toolCap)
+	finalPrompt := render(toolCap, intactCap)
 	if finalPrompt == "" {
 		finalPrompt = "Hello"
 	}
-	finalPrompt = acp.BoundPrompt(finalPrompt, t.maxHistoryTokens)
+	finalPrompt = acp.BoundPrompt(finalPrompt, budget)
 
 	return systemPrompt, []acp.PromptBlock{
 		{
@@ -187,15 +258,22 @@ func (t *Translator) Translate(req *MessageRequest, _ string) (string, []acp.Pro
 
 // compactableBodyChars measures the tool-result text the cap has to share.
 //
-// @purpose Supplies FitToolResultChars with the volume and count it needs.
+// @purpose Supplies FitToolResultChars with the real per-result sizes.
 // @rationale Rendering the history once with no cap and subtracting these body lengths is the exact
-// overhead that remains, without duplicating the renderer's wrapper accounting.
+// overhead that remains, without duplicating the renderer's wrapper accounting. The sizes are returned
+// individually because a flat cap derived from their average truncates results the budget could hold
+// intact — measured on a real session, that discarded 42 results that fit.
 // @param msgs the conversation messages in request order.
 // @param intact tool_use ids whose results stay verbatim.
-// @returns total characters of compactable results, and how many there are.
+// @returns the per-result character lengths of compactable bodies, plus their total.
 // @invariants O(len(msgs)); pure.
-func compactableBodyChars(msgs []Message, intact map[string]struct{}) (int, int) {
-	chars, count := 0, 0
+func compactableBodyChars(msgs []Message, intact map[string]struct{}) ([]int, int) {
+	var sizes []int
+	total := 0
+	add := func(n int) {
+		sizes = append(sizes, n)
+		total += n
+	}
 	for _, msg := range msgs {
 		if strings.ToLower(msg.Role) != "user" {
 			continue
@@ -205,8 +283,7 @@ func compactableBodyChars(msgs []Message, intact map[string]struct{}) (int, int)
 			// treat them as compactable, exactly as the renderer does.
 			trimmed := strings.TrimSpace(msg.Content.Text)
 			if strings.HasPrefix(trimmed, "User: [Tool Execution Results]") || strings.HasPrefix(trimmed, "[Tool Execution Results]") {
-				chars += len(cleanAnthropicToolContent(trimmed, ""))
-				count++
+				add(len(cleanAnthropicToolContent(trimmed, "")))
 			}
 			continue
 		}
@@ -225,11 +302,60 @@ func compactableBodyChars(msgs []Message, intact map[string]struct{}) (int, int)
 				raw, _ := json.Marshal(c)
 				resStr = string(raw)
 			}
-			chars += len(cleanAnthropicToolContent(resStr, block.ToolUseID))
-			count++
+			add(len(cleanAnthropicToolContent(resStr, block.ToolUseID)))
 		}
 	}
-	return chars, count
+	return sizes, total
+}
+
+// intactBodyChars measures the verbatim tool-result bodies the planner must reserve room for.
+//
+// @purpose Lets PlanToolResultCaps give the verbatim group its own bounded share.
+// @rationale Charging these bodies fully against the overhead is what let one pathological newest result
+// drive the allowance negative and drop every turn.
+// @param msgs the conversation messages in request order.
+// @param intact tool_use ids whose results stay verbatim.
+// @returns the character length of each verbatim result body.
+// @invariants O(len(msgs)); pure.
+func intactBodyChars(msgs []Message, intact map[string]struct{}) []int {
+	var sizes []int
+	for _, msg := range msgs {
+		if strings.ToLower(msg.Role) != "user" {
+			continue
+		}
+		for _, block := range msg.Content.Blocks {
+			if block.Type != "tool_result" {
+				continue
+			}
+			if _, keep := intact[block.ToolUseID]; !keep {
+				continue
+			}
+			resStr := ""
+			switch c := block.Content.(type) {
+			case string:
+				resStr = c
+			default:
+				raw, _ := json.Marshal(c)
+				resStr = string(raw)
+			}
+			sizes = append(sizes, len(cleanAnthropicToolContent(resStr, block.ToolUseID)))
+		}
+	}
+	return sizes
+}
+
+// intactTotal sums the verbatim sizes.
+//
+// @purpose Keeps the planner call readable.
+// @param v sizes.
+// @returns their total.
+// @invariants O(n); 0 for nil.
+func intactTotal(v []int) int {
+	t := 0
+	for _, x := range v {
+		t += x
+	}
+	return t
 }
 
 // newestToolResultIDs returns the ids of the newest tool_result blocks across the conversation.
@@ -291,7 +417,7 @@ func cleanAnthropicToolContent(content, toolUseID string) string {
 }
 
 // formatUserMessage formats user turns, handling text, images, and tool_result blocks.
-func (t *Translator) formatUserMessage(sb *strings.Builder, msg Message, intactToolIDs map[string]struct{}, toolCap int) bool {
+func (t *Translator) formatUserMessage(sb *strings.Builder, msg Message, intactToolIDs map[string]struct{}, toolCap, intactCap int) bool {
 	if len(msg.Content.Blocks) == 0 {
 		if msg.Content.Text != "" {
 			trimmed := strings.TrimSpace(msg.Content.Text)
@@ -331,7 +457,13 @@ func (t *Translator) formatUserMessage(sb *strings.Builder, msg Message, intactT
 				resStr = string(raw)
 			}
 			resStr = cleanAnthropicToolContent(resStr, block.ToolUseID)
-			if _, intact := intactToolIDs[block.ToolUseID]; !intact {
+			if _, intact := intactToolIDs[block.ToolUseID]; intact {
+				// Verbatim results keep their bytes unless even the verbatim share of the budget cannot
+				// hold them, so one huge result cannot swallow the whole conversation.
+				if intactCap > 0 {
+					resStr = acp.CompactToolOutput(resStr, intactCap)
+				}
+			} else {
 				resStr = acp.CompactToolOutput(resStr, toolCap)
 			}
 			if block.IsError {

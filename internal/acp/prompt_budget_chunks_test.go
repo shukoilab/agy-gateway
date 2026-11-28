@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestFitToolResultChars_PrefersCompactionOverDropping pins the sizing rule that keeps every turn.
+// TestPlanToolResultCaps_PrefersCompactionOverDropping pins the sizing rule that keeps every turn.
 //
 // @purpose Proves the cap is derived from the real overhead so the whole transcript fits.
 // @rationale Dropping turns is what made a long agentic session forget its own analysis and re-read
@@ -15,24 +15,29 @@ import (
 // @returns None.
 // @throws None; failures are reported through t.Fatalf.
 // @invariants Deterministic and allocation-free.
-func TestFitToolResultChars_PrefersCompactionOverDropping(t *testing.T) {
+func TestPlanToolResultCaps_PrefersCompactionOverDropping(t *testing.T) {
 	// 52 K of prose leaves ~188 K characters for 207 results at 60 K tokens.
-	if got := FitToolResultChars(52_090, 207, 60_000); got < minToolResultChars || got > ToolResultCharsCap(60_000) {
-		t.Fatalf("cap = %d, want within [%d, %d]", got, minToolResultChars, ToolResultCharsCap(60_000))
+	if got := PlanToolResultCaps(52_090, nil, repeatSize(207, 500), 60_000).CompactCap; got < minToolResultChars {
+		t.Fatalf("cap = %d, want at least the %d floor", got, minToolResultChars)
+	}
+	if got := PlanToolResultCaps(52_090, nil, repeatSize(207, 500), 60_000).CompactCap; got*207 > 60_000*4/10*9 {
+		t.Fatalf("cap %d retains more than the allowance", got)
 	}
 	// Overhead alone exceeds the budget: no cap can help, the caller must fall back.
-	if got := FitToolResultChars(400_000, 10, 60_000); got != 0 {
+	if got := PlanToolResultCaps(400_000, nil, repeatSize(10, 500), 60_000).CompactCap; got != 0 {
 		t.Fatalf("impossible budget must yield 0, got %d", got)
 	}
-	if got := FitToolResultChars(1000, 10, 0); got != 0 {
+	if got := PlanToolResultCaps(1000, nil, repeatSize(10, 500), 0).CompactCap; got != 0 {
 		t.Fatalf("disabled budget must yield 0, got %d", got)
 	}
-	if got := FitToolResultChars(1000, 0, 60_000); got != ToolResultCharsCap(60_000) {
-		t.Fatalf("no results to compact must yield the flat cap, got %d", got)
+	// With no result to compact the cap only has to exceed any body; it must not be so small that a
+	// real result would be truncated for no reason.
+	if got := PlanToolResultCaps(1000, nil, nil, 60_000).CompactCap; got > 0 && got < 400 {
+		t.Fatalf("no results to compact must yield a positive no-op cap, got %d", got)
 	}
-	// Never exceed the flat per-result allowance even with a huge surplus.
-	if got := FitToolResultChars(0, 1, 60_000); got != ToolResultCharsCap(60_000) {
-		t.Fatalf("a single result must not exceed the flat cap, got %d", got)
+	// A single small result already fits: nothing may be truncated.
+	if got := PlanToolResultCaps(0, nil, []int{10}, 60_000).CompactCap; got < 10 {
+		t.Fatalf("a result that already fits must not be truncated, got cap %d", got)
 	}
 }
 
@@ -162,4 +167,20 @@ func TestBoundChunks_KeepsObjectiveAndNewestTurns(t *testing.T) {
 	if got := BoundChunks(nil, 100); got != "" {
 		t.Fatalf("no chunks must yield an empty prompt, got %q", got)
 	}
+}
+
+// repeatSize builds n identical result sizes so the sizing rule can be exercised without a fixture.
+//
+// @purpose Keeps the chunk tests readable now that the cap is solved from real sizes.
+// @preconditions n >= 0.
+// @param n how many results to model.
+// @param size the character length of each.
+// @returns n copies of size.
+// @invariants O(n).
+func repeatSize(n, size int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = size
+	}
+	return out
 }

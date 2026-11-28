@@ -60,7 +60,8 @@ func NewOpenAIHandlers(
 		modelRegistry:  modelRegistry,
 		loopbackServer: loopbackServer,
 		toolSockets:    mcp.NewSocketServer(loopbackServer, logger),
-		translator: openai.NewTranslatorWithBudget(cfg.Execution.MaxHistoryTokens).
+		translator: openai.NewTranslatorWithWindowFraction(
+			cfg.Execution.MaxHistoryTokens, cfg.Execution.HistoryWindowFraction).
 			WithMedia(media.NewResolver(mediaConfig(cfg))),
 		logger: logger,
 	}
@@ -157,13 +158,19 @@ func (h *OpenAIHandlers) HandleChatCompletions(w http.ResponseWriter, r *http.Re
 	if delimiter == "" {
 		delimiter = "tool_call"
 	}
-	systemPrompt, promptBlocks, mediaErr := h.translator.TranslateWithMedia(r.Context(), &req, delimiter)
+	// Size the history against the window of the model that will read it: a fixed budget is wrong for
+	// both a 1M Gemini window and a 200K Claude one.
+	translator := h.translator.BoundFor(modelEntry.ContextWindow)
+	systemPrompt, promptBlocks, mediaErr := translator.
+		TranslateWithMedia(r.Context(), &req, delimiter)
 	if mediaErr != nil {
 		h.writeOpenAIError(w, mediaErrorStatus(mediaErr),
 			fmt.Sprintf("Invalid image input: %v", mediaErr), "invalid_request_error", "invalid_value", "messages")
 		return
 	}
 
+	// The resolved budget is logged so an operator can see, per request, which window the history was
+	// sized against. Without it a compaction complaint is indistinguishable from a wrong model window.
 	h.logger.Debug("openai completion request received",
 		"model", req.Model,
 		"stream", req.Stream,
@@ -171,6 +178,8 @@ func (h *OpenAIHandlers) HandleChatCompletions(w http.ResponseWriter, r *http.Re
 		"toolsCount", len(req.Tools),
 		"systemPromptLen", len(systemPrompt),
 		"promptBlocksCount", len(promptBlocks),
+		"contextWindow", modelEntry.ContextWindow,
+		"historyBudgetTokens", translator.HistoryBudgetTokens(),
 	)
 
 	effort := req.ReasoningEffort

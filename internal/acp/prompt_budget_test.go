@@ -72,15 +72,6 @@ func TestBoundPrompt_TruncationStartsOnTurnBoundary(t *testing.T) {
 	}
 }
 
-func TestToolResultCharsCap(t *testing.T) {
-	if got := ToolResultCharsCap(0); got != 0 {
-		t.Fatalf("disabled budget must disable compaction, got %d", got)
-	}
-	if got := ToolResultCharsCap(60000); got != 15000 {
-		t.Fatalf("cap = %d, want 15000", got)
-	}
-}
-
 func TestCompactToolOutput(t *testing.T) {
 	small := "short result"
 	if got := CompactToolOutput(small, 15000); got != small {

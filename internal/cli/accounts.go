@@ -197,6 +197,13 @@ func (c *AccountsCLI) Run(ctx context.Context, args []string) error {
 
 // List queries and displays all stored accounts and their live quotas.
 func (c *AccountsCLI) List(ctx context.Context, asJSON bool) error {
+	// A standalone `agy-accounts` process never ran the daemon boot sequence, so the plan cache was
+	// empty and every row rendered `TIER Unknown` while the vault said `Pro`. EnsurePlans reads it
+	// once per process; a failure must not abort the table, which is still useful from the cheap sync.
+	if err := c.mgr.EnsurePlans(ctx); err != nil {
+		fmt.Fprintf(c.out, "warning: could not read account plans: %v\n", err)
+	}
+
 	quotaResp, err := c.mgr.GetQuota(ctx, "")
 	if err != nil {
 		return fmt.Errorf("failed to fetch accounts and quotas: %w", err)
@@ -213,51 +220,116 @@ func (c *AccountsCLI) List(ctx context.Context, asJSON bool) error {
 		return nil
 	}
 
+	// Two provider families each have their own 5-hour and weekly window, so a single
+	// "5H QUOTA"/"WEEKLY" pair silently showed whichever group was rendered last. Measured on the
+	// live vault: `acct_d25bd49fd8` printed `7.3%` weekly while its Gemini weekly was 86.2% — a
+	// healthy account read as nearly exhausted. Each family now gets its own pair of columns.
+	rows := make([]accountRow, 0, len(quotaResp.Accounts))
+	extraFamily := false
+	for _, acc := range quotaResp.Accounts {
+		row := newAccountRow(acc)
+		if row.other[0] != "-" || row.other[1] != "-" {
+			extraFamily = true
+		}
+		rows = append(rows, row)
+	}
+
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NO\tID\tALIAS\tEMAIL\tTIER\tSTATUS\t5H QUOTA\tWEEKLY\tCOOLDOWN")
-	fmt.Fprintln(w, "--\t--\t-----\t-----\t----\t------\t--------\t------\t--------")
+	header := "NO\tID\tALIAS\tEMAIL\tTIER\tSTATUS\tGEMINI 5H\tGEMINI WK\t3P 5H\t3P WK"
+	rule := "--\t--\t-----\t-----\t----\t------\t---------\t---------\t-----\t-----"
+	if extraFamily {
+		header += "\tOTHER 5H\tOTHER WK"
+		rule += "\t--------\t--------"
+	}
+	fmt.Fprintln(w, header+"\tCOOLDOWN")
+	fmt.Fprintln(w, rule+"\t--------")
 
-	for i, acc := range quotaResp.Accounts {
-		alias := acc.Alias
-		if alias == "" {
-			alias = "-"
-		}
-
-		fiveHour := "N/A"
-		weekly := "N/A"
-		for _, grp := range acc.Groups {
-			for _, b := range grp.Buckets {
-				if b.Window == "5h" {
-					fiveHour = fmt.Sprintf("%.1f%%", b.RemainingPct)
-				} else if b.Window == "weekly" {
-					weekly = fmt.Sprintf("%.1f%%", b.RemainingPct)
-				}
-			}
-		}
-
+	for i, row := range rows {
 		cooldown := "-"
-		if acc.CooldownUntil != nil && !acc.CooldownUntil.IsZero() {
-			rem := time.Until(*acc.CooldownUntil).Round(time.Second)
+		if row.cooldown != nil && !row.cooldown.IsZero() {
+			rem := time.Until(*row.cooldown).Round(time.Second)
 			if rem > 0 {
 				cooldown = rem.String()
 			}
 		}
 
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
 			i+1,
-			acc.ID,
-			alias,
-			acc.Email,
-			acc.Plan,
-			acc.Status,
-			fiveHour,
-			weekly,
-			cooldown,
+			row.id,
+			row.alias,
+			row.email,
+			row.plan,
+			row.status,
+			row.gemini[0], row.gemini[1], row.thirdParty[0], row.thirdParty[1],
 		)
+		if extraFamily {
+			fmt.Fprintf(w, "\t%s\t%s", row.other[0], row.other[1])
+		}
+		fmt.Fprintln(w, "\t"+cooldown)
 	}
 
 	return w.Flush()
 }
+
+// accountRow is one rendered table line: identity fields plus quota cells split by family.
+type accountRow struct {
+	id, alias, email, plan, status string
+	gemini, thirdParty, other      [2]string // [5h, weekly], "-" when that family has no bucket
+	cooldown                       *time.Time
+}
+
+// newAccountRow projects one account into display cells without losing a family.
+//
+// @purpose Gives the table one row per account with every family's windows kept apart.
+// @rationale The previous loop assigned both windows into single shared variables, so each group
+// overwrote the previous one and the operator saw an arbitrary family under an account-wide header.
+// Families are derived from bucket ids via `auth.QuotaFamilyOfBucket`, the same vocabulary
+// eligibility uses, so a renamed display group cannot change attribution.
+// @preconditions acc comes from GetQuota.
+// @param acc Account quota view.
+// @returns A row; missing windows render "-".
+// @throws None.
+// @invariants O(groups × buckets); never mutates the account. A bucket whose family cannot be
+// attributed goes to `other` rather than being forced into a known family's column.
+func newAccountRow(acc auth.AccountQuotaInfo) accountRow {
+	row := accountRow{
+		id:         acc.ID,
+		alias:      acc.Alias,
+		email:      acc.Email,
+		plan:       acc.Plan,
+		status:     string(acc.Status),
+		cooldown:   acc.CooldownUntil,
+		gemini:     [2]string{"-", "-"},
+		thirdParty: [2]string{"-", "-"},
+		other:      [2]string{"-", "-"},
+	}
+	if row.alias == "" {
+		row.alias = "-"
+	}
+
+	for _, grp := range acc.Groups {
+		for _, b := range grp.Buckets {
+			var cells *[2]string
+			switch auth.QuotaFamilyOfBucket(b.ID) {
+			case auth.QuotaFamilyGemini:
+				cells = &row.gemini
+			case auth.QuotaFamilyThirdParty:
+				cells = &row.thirdParty
+			default:
+				cells = &row.other
+			}
+			switch b.Window {
+			case "5h":
+				cells[0] = fmt.Sprintf("%.1f%%", b.RemainingPct)
+			case "weekly":
+				cells[1] = fmt.Sprintf("%.1f%%", b.RemainingPct)
+			}
+		}
+	}
+	return row
+}
+
+// EnsurePlans is called by List so a standalone CLI process reports real plan labels.
 
 // Switch changes the active credential account.
 //

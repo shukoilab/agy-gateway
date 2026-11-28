@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,15 +30,27 @@ type Worker struct {
 	// sharing read it (failover.go, accountsInUse), so a plain pointer is a data race. Access is
 	// confined to GetAccount/SetAccount; never read the field directly.
 	// @invariants nil until the first binding; replaced wholesale, never mutated in place.
-	account      atomic.Pointer[auth.Account]
-	Process      *acp.Process
-	Transport    *acp.Transport
-	Capabilities acp.AgentCapabilities
+	account atomic.Pointer[auth.Account]
+
+	// mu guards the transport/process/capability bundle and the two timestamps.
+	//
+	// @purpose Makes worker recycling and shutdown safe against concurrent readers.
+	// @rationale Start installs a new process+transport, Close reads them to terminate, Acquire checks
+	// liveness before leasing, and every turn calls through the transport. Nothing serialised those: a
+	// recycle goroutine (pool.Release) or rebind could install a transport while the lease path or a turn
+	// read it, which the race detector caught as a write in Start against a read in Close. Locking the
+	// bundle means a reader either sees the previous pair or the new one, never a torn one.
+	// @invariants Acquire the lock for the shortest possible span: never hold it across a subprocess
+	// call, a lease, or a turn.
+	mu           sync.RWMutex
+	process      *acp.Process
+	transport    *acp.Transport
+	capabilities acp.AgentCapabilities
+	createdAt    time.Time
+	lastActive   time.Time
 
 	TaintedForRecycle atomic.Bool
 	RequestCount      atomic.Int64
-	CreatedAt         time.Time
-	LastActive        time.Time
 
 	cfg    *config.Config
 	logger *slog.Logger
@@ -51,13 +64,14 @@ func NewWorker(id int, homeDir, tmpDir, cwd string, account *auth.Account, cfg *
 	if logger == nil {
 		logger = slog.Default()
 	}
+	now := time.Now()
 	w := &Worker{
 		ID:         id,
 		HomeDir:    homeDir,
 		TmpDir:     tmpDir,
 		Cwd:        cwd,
-		CreatedAt:  time.Now(),
-		LastActive: time.Now(),
+		createdAt:  now,
+		lastActive: now,
 		cfg:        cfg,
 		logger:     logger.With("workerID", id),
 	}
@@ -120,8 +134,7 @@ func (w *Worker) Start(ctx context.Context) error {
 
 	transport := acp.NewTransport(proc.Stdin(), proc.Stdout(), w.cfg.Pool.MaxScannerBufferBytes, w.logger)
 
-	w.Process = proc
-	w.Transport = transport
+	w.SetRuntime(proc, transport)
 	// Install the fs/terminal handlers whenever either capability is advertised. Advertising without
 	// a handler makes the agent's read_file/write_file/run_command requests go unanswered, which
 	// stalls the turn until the idle watchdog cancels it.
@@ -155,20 +168,21 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.Close()
 		return fmt.Errorf("acp initialize failed: %w", err)
 	}
-	w.Capabilities = acp.ParseAgentCapabilities(initResult)
+	caps := acp.ParseAgentCapabilities(initResult)
+	w.SetCapabilities(caps)
 
 	// Reject an agent that negotiated a protocol generation we do not speak. Running on an
 	// unknown protocol silently corrupts every downstream field mapping, so it is fatal here
 	// and the caller recycles the worker.
-	if v := w.Capabilities.ProtocolVersion; v != 0 && v != acp.SupportedProtocolVersion {
+	if v := caps.ProtocolVersion; v != 0 && v != acp.SupportedProtocolVersion {
 		w.Close()
 		return fmt.Errorf("unsupported acp protocol version %d (gateway speaks %d)", v, acp.SupportedProtocolVersion)
 	}
 	w.logger.Info("warm worker process started successfully",
 		"pid", proc.PID(),
-		"protocolVersion", w.Capabilities.ProtocolVersion,
-		"capAddDirs", w.Capabilities.SupportsAdditionalDirs,
-		"capClose", w.Capabilities.SupportsSessionClose,
+		"protocolVersion", caps.ProtocolVersion,
+		"capAddDirs", caps.SupportsAdditionalDirs,
+		"capClose", caps.SupportsSessionClose,
 	)
 	return nil
 }
@@ -259,11 +273,170 @@ func (w *Worker) PurgeWorkspace() int {
 }
 
 // Close gracefully terminates the worker process.
+//
+// @purpose Stops the subprocess and its transport exactly once per lifecycle.
+// @rationale Reads the live pair under the runtime lock so a concurrent Start/SetRuntime cannot hand
+// back a half-installed bundle, and copies both pointers out before closing so the termination itself
+// is never performed while holding the lock (Close can block for the kill grace period).
+// @preconditions w is initialised.
+// @returns None.
+// @throws None; termination errors are best-effort.
+// @invariants O(1); never holds mu across the blocking terminate call.
 func (w *Worker) Close() {
-	if w.Transport != nil {
-		_ = w.Transport.Close()
+	transport, process := w.Runtime()
+	if transport != nil {
+		_ = transport.Close()
 	}
-	if w.Process != nil {
-		_ = w.Process.Terminate(w.cfg.Pool.ProcessKillGracePeriod)
+	if process != nil {
+		_ = process.Terminate(w.cfg.Pool.ProcessKillGracePeriod)
 	}
+}
+
+// Runtime returns the currently installed transport and process.
+//
+// @purpose Gives the lease path and the turn executor one synchronised accessor.
+// @rationale Both fields are replaced wholesale by Start while other goroutines read them; returning
+// them together means a caller can never observe a transport without the process that feeds it.
+// @preconditions None.
+// @returns transport and process, either of which may be nil before the first Start.
+// @throws None.
+// @invariants O(1); safe for concurrent use.
+func (w *Worker) Runtime() (*acp.Transport, *acp.Process) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.transport, w.process
+}
+
+// SetRuntime installs a fresh transport/process pair.
+//
+// @purpose Publishes the pair Start just built, and lets tests inject a stub pair.
+// @rationale One setter for both fields keeps the invariant that a published transport always has a
+// process; two independent setters would allow a reader to see a transport whose process is missing.
+// @preconditions Both pointers are fully initialised, or nil to clear them.
+// @param process The spawned subprocess handle.
+// @param transport The transport bound to that subprocess.
+// @returns None.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) SetRuntime(process *acp.Process, transport *acp.Transport) {
+	w.mu.Lock()
+	w.process = process
+	w.transport = transport
+	w.mu.Unlock()
+}
+
+// RuntimeProcess returns the installed process handle, or nil.
+//
+// @purpose Lets the lease path test liveness without exporting the field.
+// @rationale The check happens on the hot path, so it needs the synchronised value but not the whole
+// bundle; a single accessor keeps the field unexported.
+// @preconditions None.
+// @returns The process, or nil before the first Start.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) RuntimeProcess() *acp.Process {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.process
+}
+
+// Transport returns the installed transport, or nil.
+//
+// @purpose Keeps turn execution independent of the locking details.
+// @rationale A turn needs the transport many times; taking the read lock per call is cheap and keeps
+// the field unexported so no caller can bypass synchronisation.
+// @preconditions None.
+// @returns The transport, or nil before the first Start.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) Transport() *acp.Transport {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.transport
+}
+
+// Capabilities returns the capabilities negotiated by the last initialize handshake.
+//
+// @purpose Lets the session lifecycle honour what the agent actually advertised.
+// @rationale Written by Start on the recycle path while turns read it, so it needs the same guard as
+// the transport it belongs to.
+// @preconditions None.
+// @returns The negotiated capabilities; the zero value before the first Start.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) Capabilities() acp.AgentCapabilities {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.capabilities
+}
+
+// SetCapabilities records the capabilities of a negotiated handshake.
+//
+// @purpose Publishes the capability block together with the transport it describes.
+// @rationale Called only from Start, but kept separate so the initialize result is parsed before
+// anything is published and a rejected protocol never leaves partial capabilities visible.
+// @preconditions caps comes from acp.ParseAgentCapabilities.
+// @returns None.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) SetCapabilities(caps acp.AgentCapabilities) {
+	w.mu.Lock()
+	w.capabilities = caps
+	w.mu.Unlock()
+}
+
+// CreatedAt returns when this worker's current process generation started.
+//
+// @purpose Lets the uptime ceiling be evaluated without touching an unsynchronised field.
+// @rationale The recycle path resets it while another path may read it; the lock removes the race.
+// @preconditions None.
+// @returns The generation start time.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) CreatedAt() time.Time {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.createdAt
+}
+
+// ResetUptime stamps a new process generation.
+//
+// @purpose Keeps the uptime ceiling measured from the current process, not the original worker.
+// @rationale A recycled worker that kept its original timestamp would be recycled again immediately,
+// producing a respawn loop.
+// @preconditions None.
+// @returns None.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) ResetUptime() {
+	w.mu.Lock()
+	w.createdAt = time.Now()
+	w.mu.Unlock()
+}
+
+// Touch records that the worker served a lease.
+//
+// @purpose Keeps `last_active` truthful for diagnostics.
+// @rationale Both timestamps live under the same lock so a reader never sees a half-updated pair.
+// @preconditions None.
+// @returns None.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) Touch() {
+	w.mu.Lock()
+	w.lastActive = time.Now()
+	w.mu.Unlock()
+}
+
+// LastActive returns when this worker last served a lease.
+//
+// @purpose Reports idle time without an unsynchronised field read.
+// @preconditions None.
+// @returns The last lease time.
+// @throws None.
+// @invariants O(1).
+func (w *Worker) LastActive() time.Time {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.lastActive
 }

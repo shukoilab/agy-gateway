@@ -19,6 +19,18 @@ import (
 type Translator struct {
 	// maxHistoryTokens bounds the rendered history; 0 disables the bound.
 	maxHistoryTokens int
+	// historyFraction is the share of the model window the history may occupy when the budget is
+	// derived. Zero means DefaultHistoryWindowFraction.
+	historyFraction float64
+	// budget is the token budget already resolved for one request, or 0 to derive it.
+	//
+	// @purpose Keeps the shared Translator immutable while letting each request be sized against the
+	// model that will actually read it.
+	// @rationale The translator is built once per process, but the window is per model: a Claude
+	// request must be bounded at 200K and a Gemini one at 1M. BoundFor returns a shallow copy instead
+	// of mutating shared state, so concurrent requests cannot observe each other's budget.
+	// @invariants Written only by BoundFor on a fresh copy.
+	budget int
 	// media resolves consumer-supplied image references. nil keeps the translator text-only, which
 	// is what existing callers and tests get from NewTranslator.
 	media *media.Resolver
@@ -36,6 +48,66 @@ func NewTranslator() *Translator {
 // @returns a Translator ready for concurrent use.
 func NewTranslatorWithBudget(maxHistoryTokens int) *Translator {
 	return &Translator{maxHistoryTokens: maxHistoryTokens}
+}
+
+// NewTranslatorWithWindowFraction creates a Translator that derives its budget from the model window.
+//
+// @purpose Supplies the configuration the derivation needs without repeating it per request.
+// @rationale An explicit maxHistoryTokens still wins inside BoundFor, so this constructor only adds
+// the window-based fallback; passing it here keeps the per-request path allocation-only.
+// @preconditions fraction may be out of range; HistoryBudget substitutes the default.
+// @param maxHistoryTokens configured budget; > 0 overrides derivation, 0 derives.
+// @param fraction share of the model window to use when deriving.
+// @returns A Translator ready for concurrent use.
+// @invariants O(1).
+func NewTranslatorWithWindowFraction(maxHistoryTokens int, fraction float64) *Translator {
+	return &Translator{maxHistoryTokens: maxHistoryTokens, historyFraction: fraction}
+}
+
+// BoundFor returns a shallow copy of the translator whose history budget is resolved for one window.
+//
+// @purpose Sizes the rendered history against the model that will read it, per request.
+// @rationale A fixed budget cannot be right for both a 1M Gemini window and a 200K Claude window, and
+// mutating the shared translator would race across concurrent requests. A copy is O(1) and keeps
+// eligibility, media resolution and every other field shared.
+// @preconditions t is not nil.
+// @param window the resolved model's context window in tokens; <= 0 means unknown.
+// @returns A translator identical to t except for its resolved budget.
+// @invariants O(1); never mutates t.
+func (t *Translator) BoundFor(window int) *Translator {
+	derived := acp.HistoryBudget(window, t.maxHistoryTokens, t.historyFraction)
+	if derived == t.maxHistoryTokens {
+		return t
+	}
+	cp := *t
+	cp.budget = derived
+	return &cp
+}
+
+// historyBudget is the effective budget for this render.
+//
+// @purpose Collapses the derived and explicit paths so the render has one number to consult.
+// @rationale A zero budget must keep meaning "unbounded" for a caller that never resolved a window,
+// which is exactly what an unset explicit setting plus an unknown model produces.
+// @preconditions None.
+// @returns the token budget, where 0 disables bounding.
+// @invariants O(1); pure.
+// HistoryBudgetTokens exposes the budget resolved for this request.
+//
+// @purpose Lets the handler log which window the history was sized against.
+// @rationale A compaction complaint is otherwise indistinguishable from a wrong model window; the
+// resolved number is the one fact that separates them.
+// @preconditions t may be a BoundFor copy.
+// @returns the resolved token budget, or 0 when the bound is disabled.
+// @throws None.
+// @invariants O(1); never mutates.
+func (t *Translator) HistoryBudgetTokens() int { return t.historyBudget() }
+
+func (t *Translator) historyBudget() int {
+	if t.budget > 0 {
+		return t.budget
+	}
+	return t.maxHistoryTokens
 }
 
 // WithMedia attaches an image resolver, enabling image content parts to become ACP image blocks.
@@ -102,24 +174,51 @@ func newestToolResultIndexes(msgs []ChatMessage) map[int]struct{} {
 	return out
 }
 
-// compactableToolResults counts the tool results the renderer will compact.
+// intactToolResultSizes returns the body length of every tool result that stays verbatim.
 //
-// @purpose Supplies the divisor for acp.FitToolResultChars.
+// @purpose Lets the planner give the verbatim group its own share of the budget.
+// @rationale Charging these bodies fully against the overhead is what let one pathological newest result
+// drive the allowance negative and drop every turn (measured: a 4-message conversation rendered as 105
+// characters). The planner instead caps them at half the allowance.
 // @param msgs the non-system conversation messages.
 // @param intact indexes of results that stay verbatim.
-// @returns the number of tool results that will be truncated.
-// @invariants O(len(msgs)).
-func compactableToolResults(msgs []ChatMessage, intact map[int]struct{}) int {
-	n := 0
+// @returns one entry per verbatim result body, in request order.
+// @invariants O(len(msgs)); pure.
+func intactToolResultSizes(msgs []ChatMessage, intact map[int]struct{}) []int {
+	var sizes []int
 	for i := range msgs {
 		if strings.ToLower(msgs[i].Role) != "tool" {
 			continue
 		}
-		if _, keep := intact[i]; !keep {
-			n++
+		if _, keep := intact[i]; keep {
+			sizes = append(sizes, len(strings.TrimSpace(msgs[i].ContentString())))
 		}
 	}
-	return n
+	return sizes
+}
+
+// compactableToolResultSizes returns the body length of every tool result the renderer will compact.
+//
+// @purpose Gives acp.FitToolResultChars the real distribution instead of a count.
+// @rationale A flat cap derived from the average truncates results the budget could have held intact:
+// a measured session has a median body of 2 770 characters and a maximum of 11 942, so averaging both
+// discarded 42 results that fit. Passing the sizes lets the cap be solved exactly.
+// @param msgs the non-system conversation messages.
+// @param intact indexes of results that stay verbatim.
+// @returns one entry per compactable result, in request order; nil when there are none.
+// @invariants O(len(msgs)); pure.
+func compactableToolResultSizes(msgs []ChatMessage, intact map[int]struct{}) []int {
+	var sizes []int
+	for i := range msgs {
+		if strings.ToLower(msgs[i].Role) != "tool" {
+			continue
+		}
+		if _, keep := intact[i]; keep {
+			continue
+		}
+		sizes = append(sizes, len(strings.TrimSpace(msgs[i].ContentString())))
+	}
+	return sizes
 }
 
 // Fixed wrapper lengths the renderer emits, charged so the overhead estimate matches the real prompt.
@@ -164,10 +263,12 @@ func renderedOverheadChars(msgs []ChatMessage, intact map[int]struct{}, maxHisto
 			if i == 0 || strings.ToLower(msgs[i-1].Role) != "tool" {
 				overhead += toolResultsHeaderChars
 			}
-			if _, keep := intact[i]; keep {
-				// Verbatim results still consume budget, so their body is charged in full.
-				overhead += len(m.ContentString())
-			} else {
+			// Result bodies are never charged here. The planner receives their exact sizes through
+			// intactToolResultSizes/compactableToolResultSizes and accounts for every retained byte
+			// itself; charging the verbatim bodies here as well subtracted them twice, which drove the
+			// allowance negative for a single large result and left the conversation with nothing.
+			if _, keep := intact[i]; !keep {
+				// A compacted result keeps its marker regardless of the cap, so it is fixed overhead.
 				overhead += toolCompactMarkerChars
 			}
 		case "assistant":
@@ -280,7 +381,15 @@ func (t *Translator) render(ctx context.Context, req *ChatCompletionRequest, _ s
 	// forever. Tool output is the overwhelming majority of such a transcript, so compacting it harder
 	// keeps every turn. A cap of 0 means "no compaction", which keeps the old behaviour for a budget
 	// of 0; the budgeted fallback in BoundPrompt still protects against a prompt built mostly of prose.
-	toolCap := acp.FitToolResultChars(renderedOverheadChars(nonSysMessages, intactToolIdx, t.maxHistoryTokens), compactableToolResults(nonSysMessages, intactToolIdx), t.maxHistoryTokens)
+	budget := t.historyBudget()
+	caps := acp.PlanToolResultCaps(
+		renderedOverheadChars(nonSysMessages, intactToolIdx, budget),
+		intactToolResultSizes(nonSysMessages, intactToolIdx),
+		compactableToolResultSizes(nonSysMessages, intactToolIdx),
+		budget,
+	)
+	toolCap := caps.CompactCap
+	intactCap := caps.IntactCap
 
 	// Render into chunks, where one chunk is an assistant turn together with the tool results it
 	// produced. That grouping is what lets the budget drop whole turns: a call is never separated from
@@ -341,7 +450,16 @@ func (t *Translator) render(ctx context.Context, req *ChatCompletionRequest, _ s
 			}
 		case "tool":
 			cleaned := cleanToolOutputContent(content, msg.ToolCallID)
-			if _, intact := intactToolIdx[i]; !intact {
+			if _, intact := intactToolIdx[i]; intact {
+				// Verbatim results keep their bytes unless even the verbatim share of the budget cannot
+				// hold them, in which case a single huge result must not swallow the whole conversation.
+				// The planner hands back CompactCap>0 in that situation (it sizes the verbatim group at
+				// half the allowance), so the head-and-tail marker still appears instead of the body
+				// being forwarded whole or dropped outright.
+				if intactCap > 0 {
+					cleaned = acp.CompactToolOutput(cleaned, intactCap)
+				}
+			} else {
 				cleaned = acp.CompactToolOutput(cleaned, toolCap)
 			}
 			if cur.Len() == 0 || !hasResultsHeader {
@@ -367,7 +485,7 @@ func (t *Translator) render(ctx context.Context, req *ChatCompletionRequest, _ s
 	}
 	flush()
 
-	finalPrompt := acp.BoundChunks(chunks, t.maxHistoryTokens)
+	finalPrompt := acp.BoundChunks(chunks, t.historyBudget())
 	if finalPrompt == "" {
 		finalPrompt = "Hello"
 	}

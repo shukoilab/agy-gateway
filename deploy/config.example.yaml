@@ -41,7 +41,8 @@ execution:
   # The ACP argv is fixed by the gateway (always --dangerously-skip-permissions) and the system
   # prompt is always delivered as the first prompt block; neither is configurable.
   vision_mode: "auto"           # auto forwards images (agy decodes them); reject refuses them
-  max_history_tokens: 60000     # estimated-token budget for forwarded history; 0 disables
+  max_history_tokens: 0         # 0 = derive from the served model's context window
+  history_window_fraction: 0.8  # share of that window to use; must be in (0, 1]
   unsupported_parameter_policy: "ignore"  # ignore (header) | reject (provider-native 400)
   media:
     allow_remote: true

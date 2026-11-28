@@ -6,7 +6,7 @@
   <a href="https://www.docker.com/"><img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker" alt="Docker Ready"></a>
   <a href="https://github.com/shukoilab/agy-gateway/pkgs/container/agy-gateway"><img src="https://img.shields.io/badge/GHCR-Package-blue?logo=github" alt="GHCR"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
-  <a href="https://github.com/shukoilab/agy-gateway/releases"><img src="https://img.shields.io/badge/Release-v3.17.0-purple.svg" alt="Release"></a>
+  <a href="https://github.com/shukoilab/agy-gateway/releases"><img src="https://img.shields.io/badge/Release-v3.18.5-purple.svg" alt="Release"></a>
 </p>
 
 <p align="center">
@@ -191,11 +191,24 @@ and the reason, and boot continues.
 
 ### `max_history_tokens`
 
-Estimated-token budget for the history forwarded per turn (default `60000`, `0` disables). Before
-this was compaction-first, the budget deleted whole turns: a real 156-turn session lost 94 of them,
-and the model — having forgotten its own analysis — re-read the same files until the client gave up.
-Tool results are now shortened head-and-tail with an omission marker, the opening turn is pinned, and
-the four newest results stay verbatim. Turns are dropped only when the prose alone exceeds the budget.
+Estimated-token budget for the history forwarded per turn. The default is `0`, which **derives** the
+budget from the context window the served model advertises, multiplied by `history_window_fraction`
+(default `0.8`): a 1M-token Gemini model gets 838 860 tokens, a 200K Claude model 160 000, a 128K GPT
+model 102 400, and an unknown model falls back to the smallest catalog window (128K) so the bound is
+never silently disabled. Set a number to override it; the explicit value always wins.
+
+Deriving matters. A fixed `60000` was the old default and it was the root cause of the agent loop: a
+measured 115-message session was cut to 43% of itself, every tool result was truncated to ~1.1 KB, and
+the agent re-read one file **16 times** because the code it needed had been compacted away. Compaction
+was not the problem — the cap was.
+
+Excess is absorbed by shortening tool results head-and-tail with an omission marker, which keeps every
+assistant turn and therefore the agent's own conclusions. The four newest results (what the agent needs
+to continue) stay verbatim, and one oversized result is capped to a share of the budget rather than
+being allowed to crowd out the conversation. Whole turns are dropped only when prose alone cannot fit,
+and then the opening turn and the newest turns are kept.
+
+`history_window_fraction` must be in `(0, 1]`; the config validator rejects anything else.
 
 ### `unsupported_parameter_policy`
 
@@ -365,6 +378,12 @@ deletion removes the whole worker home that held the deleted credential — toke
 summaries and brain artifacts — regardless of `worker_count`. Only `agy-auth`'s own plaintext
 `backups/registry-*.json` metadata is beyond the gateway's reach; the CLI says so rather than pretending
 otherwise.
+
+`list` prints one pair of columns per quota family (`GEMINI 5H`, `GEMINI WK`, `3P 5H`, `3P WK`,
+plus `OTHER` when a family cannot be attributed), because each family keeps its own independent
+5-hour and weekly window — an account can be nearly out of third-party quota while its Gemini window
+is untouched. The `TIER` column is read from the vault once per process, so a standalone `list`
+reports `Pro`/`Free` immediately instead of `Unknown`.
 
 Menu options: `[1]` list + live quotas, `[2]` add (OAuth), `[3]` switch active, `[4]` force rotation,
 `[5]` set alias, `[7]` remove, `[8]` clean vault cache, `[10]` Anthropic model aliases and ranking,

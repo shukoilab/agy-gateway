@@ -62,12 +62,19 @@ openai:
 
 // TestConfigMaxHistoryTokens verifies the history budget knob is wired end to end.
 //
-// @purpose Guards the fix that stops unbounded histories from collapsing the agent into tool loops.
+// @purpose Guards the fix that stops unbounded histories from collapsing the agent into tool loops,
+// and the default that derives the budget from the model's context window instead of a constant that
+// truncated a real session to 43% of itself.
 // @preconditions ExecutionConfig exposes max_history_tokens with a non-negative invariant.
-// @invariants A negative value is rejected by validation; the env override wins over the default.
+// @invariants A negative value is rejected by validation; the env override wins over the default; an
+// explicit value still wins over window derivation.
 func TestConfigMaxHistoryTokens(t *testing.T) {
-	if got := DefaultConfig().Execution.MaxHistoryTokens; got != 60000 {
-		t.Fatalf("expected default max_history_tokens 60000, got %d", got)
+	if got := DefaultConfig().Execution.MaxHistoryTokens; got != 0 {
+		t.Fatalf("expected default max_history_tokens 0 (derive from the model window), got %d", got)
+	}
+	if got := DefaultConfig().Execution.HistoryWindowFraction; got != DefaultHistoryWindowFraction {
+		t.Fatalf("expected default history_window_fraction %v, got %v",
+			DefaultHistoryWindowFraction, got)
 	}
 
 	_ = os.Setenv("AGY_GW_MAX_HISTORY_TOKENS", "12345")
@@ -267,5 +274,44 @@ func TestConfig_NewEnvOverrides(t *testing.T) {
 	}
 	if cfg.Accounts.DefaultCooldownWeekly != 12*time.Hour {
 		t.Errorf("expected DefaultCooldownWeekly 12h, got %v", cfg.Accounts.DefaultCooldownWeekly)
+	}
+}
+
+// TestConfigHistoryWindowFraction pins S5: the derived-budget fraction is validated and overridable.
+func TestConfigHistoryWindowFraction(t *testing.T) {
+	if got := DefaultConfig().Execution.HistoryWindowFraction; got != DefaultHistoryWindowFraction {
+		t.Fatalf("default fraction = %v, want %v", got, DefaultHistoryWindowFraction)
+	}
+
+	_ = os.Setenv("AGY_GW_HISTORY_WINDOW_FRACTION", "0.5")
+	defer func() { _ = os.Unsetenv("AGY_GW_HISTORY_WINDOW_FRACTION") }()
+
+	tmpDir := t.TempDir()
+	path := tmpDir + "/fraction.yaml"
+	if err := os.WriteFile(path, []byte(`
+server:
+  port: 9090
+binaries:
+  agy_path: "/usr/local/bin/agy"
+  agy_min_version: "1.5.16"
+  agy_auth_path: "/usr/local/bin/agy-auth"
+`), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Execution.HistoryWindowFraction != 0.5 {
+		t.Errorf("env override not applied: got %v", cfg.Execution.HistoryWindowFraction)
+	}
+	_ = os.Unsetenv("AGY_GW_HISTORY_WINDOW_FRACTION")
+
+	for _, bad := range []string{"0", "-0.5", "1.5", "2"} {
+		_ = os.Setenv("AGY_GW_HISTORY_WINDOW_FRACTION", bad)
+		if _, err := Load(path); err == nil {
+			t.Errorf("fraction %s must be rejected by validation", bad)
+		}
+		_ = os.Unsetenv("AGY_GW_HISTORY_WINDOW_FRACTION")
 	}
 }

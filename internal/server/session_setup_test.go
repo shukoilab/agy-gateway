@@ -112,7 +112,7 @@ func newConfigOptionTestWorker(t *testing.T, respond func(id int64, method strin
 		if err != nil {
 			return err
 		}
-		w.Process = proc
+		w.SetRuntime(proc, nil)
 		return nil
 	}
 	if err := w.Start(context.Background()); err != nil {
@@ -121,7 +121,7 @@ func newConfigOptionTestWorker(t *testing.T, respond func(id int64, method strin
 
 	outReader, outWriter := io.Pipe()
 	inReader, inWriter := io.Pipe()
-	w.Transport = acp.NewTransport(outWriter, inReader, 134217728, nil)
+	w.SetRuntime(w.RuntimeProcess(), acp.NewTransport(outWriter, inReader, 134217728, nil))
 
 	write := func(id int64, result string) {
 		raw, _ := json.Marshal(acp.Response{JSONRPC: acp.JSONRPCVersion, ID: id, Result: json.RawMessage(result)})

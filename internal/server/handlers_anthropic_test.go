@@ -106,7 +106,7 @@ func createMockWorkerWithPipe(t *testing.T, id int, cfg *config.Config, responde
 		if err != nil {
 			return err
 		}
-		w.Process = proc
+		w.SetRuntime(proc, nil)
 		return nil
 	}
 	if err := w.Start(context.Background()); err != nil {
@@ -120,7 +120,7 @@ func createMockWorkerWithPipe(t *testing.T, id int, cfg *config.Config, responde
 	inReader, inWriter := io.Pipe()
 
 	transport := acp.NewTransport(outWriter, inReader, 134217728, nil)
-	w.Transport = transport
+	w.SetRuntime(w.RuntimeProcess(), transport)
 
 	// Background mock ACP server loop
 	go func() {

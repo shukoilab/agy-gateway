@@ -38,7 +38,7 @@ func newWatchdogTestWorker(t *testing.T, cfg *config.Config, script func(emit fu
 		if err != nil {
 			return err
 		}
-		w.Process = proc
+		w.SetRuntime(proc, nil)
 		return nil
 	}
 	if err := w.Start(context.Background()); err != nil {
@@ -47,7 +47,7 @@ func newWatchdogTestWorker(t *testing.T, cfg *config.Config, script func(emit fu
 
 	outReader, outWriter := io.Pipe()
 	inReader, inWriter := io.Pipe()
-	w.Transport = acp.NewTransport(outWriter, inReader, 134217728, nil)
+	w.SetRuntime(w.RuntimeProcess(), acp.NewTransport(outWriter, inReader, 134217728, nil))
 
 	var cancels atomic.Int32
 	go func() {

@@ -189,7 +189,7 @@ func (p *Pool) RecycleTainted(ctx context.Context, budget time.Duration) int {
 		w.Close()
 		w.TaintedForRecycle.Store(false)
 		w.RequestCount.Store(0)
-		w.CreatedAt = time.Now()
+		w.ResetUptime()
 		err := w.Start(restartCtx)
 		cancel()
 		if err != nil {
