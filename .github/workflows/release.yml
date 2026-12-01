@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_REPO: shukoilab/agy-gateway
+
+jobs:
+  release:
+    name: Verify, Bump Version & Release
+    if: >-
+      github.repository == 'shukoilab/agy-gateway' &&
+      !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify repository guard
+        run: |
+          if [ "${GITHUB_REPOSITORY}" != "${RELEASE_REPO}" ]; then
+            echo "Refusing to run outside ${RELEASE_REPO}"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Unit & Integration Tests
+        run: pnpm run test
+
+      - name: Determine release version (bootstrap or patch bump)
+        id: version
+        run: |
+          CURRENT_VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
+          CURRENT_TAG="v${CURRENT_VERSION}"
+          if git rev-parse "${CURRENT_TAG}" >/dev/null 2>&1; then
+            NEXT_VERSION=$(node -e '
+              const fs = require("node:fs");
+              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(pkg.version);
+              if (!m) throw new Error(`Invalid semver: ${pkg.version}`);
+              const next = `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+              pkg.version = next;
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+              process.stdout.write(next);
+            ')
+            echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "tag=v${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "bumped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "tag=${CURRENT_TAG}" >> "$GITHUB_OUTPUT"
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit version bump if bumped
+        if: steps.version.outputs.bumped == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json
+          git commit -m "chore(release): ${{ steps.version.outputs.tag }}"
+          git push origin HEAD:main
+
+      - name: Create and push tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${{ steps.version.outputs.tag }}" -m "Release ${{ steps.version.outputs.tag }}"
+          git push origin "${{ steps.version.outputs.tag }}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            --title "${{ steps.version.outputs.tag }}" \
+            --generate-notes

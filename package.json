@@ -1,0 +1,37 @@
+{
+  "name": "agy-gateway",
+  "version": "4.0.0",
+  "packageManager": "pnpm@12.21.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run tests",
+    "test:e2e": "vitest run e2e --no-file-parallelism",
+    "test:e2e:openai": "vitest run e2e/openai --no-file-parallelism",
+    "test:e2e:anthropic": "vitest run e2e/anthropic --no-file-parallelism"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.12.0",
+    "gpt-tokenizer": "^4.1.2",
+    "hono": "^4.13.16",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/bun": "latest",
+    "@types/node": "^26.6.11",
+    "openai": "^7.65.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,58 +1,32 @@
 # Security Policy
 
-## 1. Supported Versions
+## Supported Versions
 
-Security updates, vulnerability remediation, and protocol patches are actively maintained for the following versions:
+Security updates are provided for the latest release on the main branch.
 
-| Version | Supported          | Status |
-|:-------:|:------------------:|:------:|
-| `3.9.x` | :white_check_mark: | Current Active Stable Release |
-| `3.8.x` | :white_check_mark: | Critical Security Patches Only |
-| `< 3.8` | :x:                | End of Life (Deprecated) |
+| Version | Supported |
+| :--- | :--- |
+| `1.0.x` | Yes |
+| `< 1.0.0` | No |
 
----
+## Threat Model & Architectural Controls
 
-## 2. Reporting a Vulnerability
+`agy-gateway` acts as a stateless HTTP/SSE boundary in front of the local `agy acp` subprocess. The following controls are enforced by design:
 
-We take the security of **Antigravity Gateway (`agy-gateway`)** seriously. To prevent premature public disclosure that could compromise systems before a remediating patch is released, **DO NOT report suspected security vulnerabilities through public GitHub Issues, Pull Requests, or Discussions.**
+- **Subprocess Isolation:** `agy` is spawned without `--dangerously-skip-permissions` inside a read-only sandbox working directory (`SANDBOX_CWD`).
+- **Permission Gate:** All `session/request_permission` callbacks are evaluated by `src/acp/permission.ts`. Only `mcp_bridge_*` tools are permitted; built-in host tools (`read_file`, `write_file`, `run_command`, `browser`) are denied.
+- **Loopback MCP Bridge:** The reverse-MCP HTTP server binds strictly to `127.0.0.1` on an ephemeral port, rejects non-empty `Origin` headers (`403`), and authenticates each worker route with a per-worker 256-bit secret (`401`).
+- **SSRF Protection:** Remote `image_url` inputs are resolved via DNS and blocked if they target private, loopback, or link-local IP ranges (unless `ALLOW_PRIVATE_IMAGE_URLS=true` is explicitly configured).
+- **Ingress Authentication & Redaction:** Optional Bearer token authentication (`GATEWAY_API_KEY`) uses constant-time comparison (`timingSafeEqual`). Structured logs redact `authorization`, `gatewayApiKey`, `secret`, `workerSecret`, and `imageBase64`.
 
-### Coordinated Vulnerability Disclosure (CVD) Process
+## Reporting a Vulnerability
 
-1. **Private Reporting via GitHub Security Advisories:**
-   - Navigate to the repository's **Security** tab.
-   - Click **Report a vulnerability** to open a private Coordinated Vulnerability Disclosure draft.
-   - Alternatively, contact the maintainers directly through the repository's designated private security contact channel on GitHub.
+Please **do not** open a public issue for security vulnerabilities.
 
-2. **Information to Include in Your Report:**
-   To help our research team isolate and remediate the issue rapidly, please provide:
-   - **Vulnerability Description:** Detailed explanation of the vulnerability, attack vector, and potential impact.
-   - **Environment Details:** Target architecture (`amd64`, `arm64`), Go runtime version, Docker image digest, and active configuration flags.
-   - **Proof of Concept (PoC):** Minimal, standalone script, payload, or network capture demonstrating deterministic reproduction.
-   - **Suggested Remediation (Optional):** If you have identified a potential fix, architectural patch, or boundary mitigation.
+Report suspected vulnerabilities privately using the repository's **Private Security Advisory** feature. Include:
 
-3. **Response Timelines & Triage:**
-   - **Acknowledgment:** Within 48 hours of initial submission.
-   - **Triage & Assessment:** Within 5 business days, evaluating severity, CVSS vector, and affected components.
-   - **Patch Development:** Work will occur in a private repository fork.
-   - **Public Release & Advisory:** A patch release and coordinated CVE/GHSA advisory will be published simultaneously once the fix is validated.
+1. A clear description of the vulnerability and affected component.
+2. Steps to reproduce or a minimal proof-of-concept.
+3. Potential impact and any suggested remediation.
 
----
-
-## 3. Security Architecture & Threat Model
-
-Antigravity Gateway implements defense-in-depth principles across all ingress and internal boundaries:
-
-### 3.1 Input Hardening & Zero-Trust Boundary
-- Strict request size limits (`max_request_body_bytes`, default: 100 MiB) to guard against resource exhaustion and memory flooding.
-- Constant-time comparison (`subtle.ConstantTimeCompare`) for all API token and secret validations to mitigate side-channel timing attacks.
-- Strict JSON schema decoding with boundary validation on all consumer payloads.
-
-### 3.2 Credential & Token Isolation
-- OAuth credentials, refresh tokens, and authentication cookies are encrypted or stored exclusively inside the isolated vault XDG directory (`/var/lib/agy-gateway/vault-xdg`).
-- Sensitive credential export is disabled by default (`allow_credential_export: false`).
-- Session tokens are never echoed in logs or transmitted across untrusted network perimeters.
-
-### 3.3 Process & Workspace Sandboxing
-- Worker subprocesses execute in isolated scratch directories (`/var/lib/agy-gateway/workers/worker_*`).
-- Ephemeral SQLite session databases and internal brain artifacts are comprehensively purged upon session closure to prevent multi-tenant data leakage.
-- Process group handles (`pgid`) are tracked with automated teardown on `SIGINT`/`SIGTERM` to prevent orphaned child workers.
+The project maintainers will acknowledge receipt and coordinate a fix before public disclosure.
