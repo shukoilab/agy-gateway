@@ -1,7 +1,15 @@
 # Intercept from official Zed to AGY ACP
 
-#1     02:38:20.481 META           {"event": "session_start", "proxy_pid": 58193, "child_pid": 58269, "argv": ["/home/shukoi/.local/bin/agy", "--dangerously-skip-permissions", "acp"], "resolved_binary": "/home/shukoi/.local/bin/agy", "cwd": "/media/shukoi/DATA/img/mcps/mcp-web-research", "log_file": "/home/shukoi/.local/state/acp-spy/acp-20261128T023820Z-58193-41411ac7.jsonl", "config": {"high_water_bytes": 1048576, "low_water_bytes": 262144, "max_line_bytes": 33554432, "redact_secrets": false, "capture_raw_b64": false, "fail_mode": "open"}}
-#2     02:38:20.481 IN  (Zed->agy) REQUEST initialize id=a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64 (501B)
+
+## #1     02:38:20.481 META
+
+```json
+{"event": "session_start", "proxy_pid": 58193, "child_pid": 58269, "argv": ["/home/shukoi/.local/bin/agy", "--dangerously-skip-permissions", "acp"], "resolved_binary": "/home/shukoi/.local/bin/agy", "cwd": "/media/shukoi/DATA/img/mcps/mcp-web-research", "log_file": "/home/shukoi/.local/state/acp-spy/acp-20261128T023820Z-58193-41411ac7.jsonl", "config": {"high_water_bytes": 1048576, "low_water_bytes": 262144, "max_line_bytes": 33554432, "redact_secrets": false, "capture_raw_b64": false, "fail_mode": "open"}}
+```
+
+## #2     02:38:20.481 IN  (Zed->agy) REQUEST initialize id=a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64 (501B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64",
@@ -40,7 +48,11 @@
     }
   }
 }
-#3     02:38:20.769 OUT (agy->Zed) RESPONSE id=a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64 [288.3 ms for initialize] (1282B)
+```
+
+## #3     02:38:20.769 OUT (agy->Zed) RESPONSE id=a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64 [288.3 ms for initialize] (1282B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -117,7 +129,11 @@
   },
   "id": "a3f2b7bc-dbb6-4c87-8850-2fa105d1ab64"
 }
-#4     02:38:21.001 IN  (Zed->agy) REQUEST session/new id=ef8c9931-da96-4ad6-90f8-247facae83be (449B)
+```
+
+## #4     02:38:21.001 IN  (Zed->agy) REQUEST session/new id=ef8c9931-da96-4ad6-90f8-247facae83be (449B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "ef8c9931-da96-4ad6-90f8-247facae83be",
@@ -140,7 +156,11 @@
     ]
   }
 }
-#5     02:38:24.846 OUT (agy->Zed) RESPONSE id=ef8c9931-da96-4ad6-90f8-247facae83be [3844.4 ms for session/new] (2519B)
+```
+
+## #5     02:38:24.846 OUT (agy->Zed) RESPONSE id=ef8c9931-da96-4ad6-90f8-247facae83be [3844.4 ms for session/new] (2519B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -302,7 +322,11 @@
   },
   "id": "ef8c9931-da96-4ad6-90f8-247facae83be"
 }
-#6     02:38:24.863 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #6     02:38:24.863 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -391,7 +415,11 @@
     }
   }
 }
-#7     02:38:24.863 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (172B)
+```
+
+## #7     02:38:24.863 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (172B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -404,7 +432,11 @@
     }
   }
 }
-#8     03:26:18.734 IN  (Zed->agy) REQUEST session/set_config_option id=9a33f7d4-2e2c-40ee-9870-af99cb3f0beb (207B)
+```
+
+## #8     03:26:18.734 IN  (Zed->agy) REQUEST session/set_config_option id=9a33f7d4-2e2c-40ee-9870-af99cb3f0beb (207B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "9a33f7d4-2e2c-40ee-9870-af99cb3f0beb",
@@ -415,7 +447,11 @@
     "value": "gemini-3.8-flash"
   }
 }
-#9     03:26:18.737 OUT (agy->Zed) RESPONSE id=9a33f7d4-2e2c-40ee-9870-af99cb3f0beb [3.0 ms for session/set_config_option] (1152B)
+```
+
+## #9     03:26:18.737 OUT (agy->Zed) RESPONSE id=9a33f7d4-2e2c-40ee-9870-af99cb3f0beb [3.0 ms for session/set_config_option] (1152B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -498,7 +534,11 @@
   },
   "id": "9a33f7d4-2e2c-40ee-9870-af99cb3f0beb"
 }
-#10    03:26:18.738 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1235B)
+```
+
+## #10    03:26:18.738 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1235B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -585,7 +625,11 @@
     }
   }
 }
-#11    03:26:18.761 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #11    03:26:18.761 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -674,7 +718,11 @@
     }
   }
 }
-#12    03:26:21.157 IN  (Zed->agy) REQUEST session/set_config_option id=50528873-a9e9-4c78-9b33-6dcb5f3149fe (202B)
+```
+
+## #12    03:26:21.157 IN  (Zed->agy) REQUEST session/set_config_option id=50528873-a9e9-4c78-9b33-6dcb5f3149fe (202B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "50528873-a9e9-4c78-9b33-6dcb5f3149fe",
@@ -685,7 +733,11 @@
     "value": "low"
   }
 }
-#13    03:26:21.159 OUT (agy->Zed) RESPONSE id=50528873-a9e9-4c78-9b33-6dcb5f3149fe [1.5 ms for session/set_config_option] (1151B)
+```
+
+## #13    03:26:21.159 OUT (agy->Zed) RESPONSE id=50528873-a9e9-4c78-9b33-6dcb5f3149fe [1.5 ms for session/set_config_option] (1151B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -768,7 +820,11 @@
   },
   "id": "50528873-a9e9-4c78-9b33-6dcb5f3149fe"
 }
-#14    03:26:21.159 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1234B)
+```
+
+## #14    03:26:21.159 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1234B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -855,7 +911,11 @@
     }
   }
 }
-#15    03:26:21.169 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #15    03:26:21.169 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -944,7 +1004,11 @@
     }
   }
 }
-#16    03:26:26.965 IN  (Zed->agy) REQUEST session/prompt id=80a4a47d-fd81-4168-81e9-07d6590e368e (228B)
+```
+
+## #16    03:26:26.965 IN  (Zed->agy) REQUEST session/prompt id=80a4a47d-fd81-4168-81e9-07d6590e368e (228B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "80a4a47d-fd81-4168-81e9-07d6590e368e",
@@ -959,7 +1023,11 @@
     ]
   }
 }
-#17    03:26:28.021 OUT (agy->Zed) NOTIFICATION session/update (session_info_update) (190B)
+```
+
+## #17    03:26:28.021 OUT (agy->Zed) NOTIFICATION session/update (session_info_update) (190B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -971,7 +1039,11 @@
     }
   }
 }
-#18    03:26:35.375 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (195B)
+```
+
+## #18    03:26:35.375 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (195B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -986,7 +1058,11 @@
     }
   }
 }
-#19    03:26:35.375 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (193B)
+```
+
+## #19    03:26:35.375 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (193B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1001,7 +1077,11 @@
     }
   }
 }
-#20    03:26:35.521 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #20    03:26:35.521 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1014,7 +1094,11 @@
     }
   }
 }
-#21    03:26:35.531 OUT (agy->Zed) RESPONSE id=80a4a47d-fd81-4168-81e9-07d6590e368e [8566.8 ms for session/prompt] (225B)
+```
+
+## #21    03:26:35.531 OUT (agy->Zed) RESPONSE id=80a4a47d-fd81-4168-81e9-07d6590e368e [8566.8 ms for session/prompt] (225B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1030,7 +1114,11 @@
   },
   "id": "80a4a47d-fd81-4168-81e9-07d6590e368e"
 }
-#22    03:26:58.034 IN  (Zed->agy) REQUEST session/prompt id=8bc8882f-8e1c-4956-8385-87aa92583c78 (251B)
+```
+
+## #22    03:26:58.034 IN  (Zed->agy) REQUEST session/prompt id=8bc8882f-8e1c-4956-8385-87aa92583c78 (251B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "8bc8882f-8e1c-4956-8385-87aa92583c78",
@@ -1045,7 +1133,11 @@
     ]
   }
 }
-#23    03:27:02.073 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+```
+
+## #23    03:27:02.073 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1060,7 +1152,11 @@
     }
   }
 }
-#24    03:27:02.074 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (267B)
+```
+
+## #24    03:27:02.074 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (267B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1075,7 +1171,11 @@
     }
   }
 }
-#25    03:27:02.239 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+```
+
+## #25    03:27:02.239 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1090,7 +1190,11 @@
     }
   }
 }
-#26    03:27:02.423 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (233B)
+```
+
+## #26    03:27:02.423 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (233B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1105,7 +1209,11 @@
     }
   }
 }
-#27    03:27:02.628 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+```
+
+## #27    03:27:02.628 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (262B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1120,7 +1228,11 @@
     }
   }
 }
-#28    03:27:02.787 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (241B)
+```
+
+## #28    03:27:02.787 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (241B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1135,7 +1247,11 @@
     }
   }
 }
-#29    03:27:03.033 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+```
+
+## #29    03:27:03.033 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1150,7 +1266,11 @@
     }
   }
 }
-#30    03:27:03.155 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+```
+
+## #30    03:27:03.155 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1165,7 +1285,11 @@
     }
   }
 }
-#31    03:27:03.312 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (254B)
+```
+
+## #31    03:27:03.312 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (254B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1180,7 +1304,11 @@
     }
   }
 }
-#32    03:27:03.620 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (305B)
+```
+
+## #32    03:27:03.620 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (305B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1195,7 +1323,11 @@
     }
   }
 }
-#33    03:27:03.926 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (251B)
+```
+
+## #33    03:27:03.926 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (251B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1210,7 +1342,11 @@
     }
   }
 }
-#34    03:27:04.131 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (255B)
+```
+
+## #34    03:27:04.131 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (255B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1225,7 +1361,11 @@
     }
   }
 }
-#35    03:27:04.336 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (258B)
+```
+
+## #35    03:27:04.336 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (258B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1240,7 +1380,11 @@
     }
   }
 }
-#36    03:27:04.439 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (250B)
+```
+
+## #36    03:27:04.439 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (250B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1255,7 +1399,11 @@
     }
   }
 }
-#37    03:27:04.643 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (216B)
+```
+
+## #37    03:27:04.643 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (216B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1270,7 +1418,11 @@
     }
   }
 }
-#38    03:27:04.747 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #38    03:27:04.747 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1283,7 +1435,11 @@
     }
   }
 }
-#39    03:27:04.756 OUT (agy->Zed) RESPONSE id=8bc8882f-8e1c-4956-8385-87aa92583c78 [6722.5 ms for session/prompt] (230B)
+```
+
+## #39    03:27:04.756 OUT (agy->Zed) RESPONSE id=8bc8882f-8e1c-4956-8385-87aa92583c78 [6722.5 ms for session/prompt] (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1299,7 +1455,11 @@
   },
   "id": "8bc8882f-8e1c-4956-8385-87aa92583c78"
 }
-#40    03:29:15.426 IN  (Zed->agy) REQUEST session/prompt id=b4fc6481-1f43-463a-be2a-399bfc530bbb (307B)
+```
+
+## #40    03:29:15.426 IN  (Zed->agy) REQUEST session/prompt id=b4fc6481-1f43-463a-be2a-399bfc530bbb (307B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "b4fc6481-1f43-463a-be2a-399bfc530bbb",
@@ -1314,7 +1474,11 @@
     ]
   }
 }
-#41    03:29:20.877 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #41    03:29:20.877 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1327,7 +1491,11 @@
     }
   }
 }
-#42    03:29:20.882 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (574B)
+```
+
+## #42    03:29:20.882 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (574B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1358,7 +1526,11 @@
     }
   }
 }
-#43    03:29:20.885 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (579B)
+```
+
+## #43    03:29:20.885 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (579B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1389,7 +1561,11 @@
     }
   }
 }
-#44    03:29:24.326 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (202B)
+```
+
+## #44    03:29:24.326 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (202B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1404,7 +1580,11 @@
     }
   }
 }
-#45    03:29:24.327 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+```
+
+## #45    03:29:24.327 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (236B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1419,7 +1599,11 @@
     }
   }
 }
-#46    03:29:24.328 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (256B)
+```
+
+## #46    03:29:24.328 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (256B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1434,7 +1618,11 @@
     }
   }
 }
-#47    03:29:24.419 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #47    03:29:24.419 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1447,7 +1635,11 @@
     }
   }
 }
-#48    03:29:24.426 OUT (agy->Zed) RESPONSE id=b4fc6481-1f43-463a-be2a-399bfc530bbb [9000.7 ms for session/prompt] (229B)
+```
+
+## #48    03:29:24.426 OUT (agy->Zed) RESPONSE id=b4fc6481-1f43-463a-be2a-399bfc530bbb [9000.7 ms for session/prompt] (229B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1463,7 +1655,11 @@
   },
   "id": "b4fc6481-1f43-463a-be2a-399bfc530bbb"
 }
-#49    03:31:04.967 IN  (Zed->agy) REQUEST session/prompt id=e4dc8153-f326-42fd-9b96-0594d5450daf (280B)
+```
+
+## #49    03:31:04.967 IN  (Zed->agy) REQUEST session/prompt id=e4dc8153-f326-42fd-9b96-0594d5450daf (280B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "e4dc8153-f326-42fd-9b96-0594d5450daf",
@@ -1478,7 +1674,11 @@
     ]
   }
 }
-#50    03:31:11.226 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (202B)
+```
+
+## #50    03:31:11.226 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (202B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1493,7 +1693,11 @@
     }
   }
 }
-#51    03:31:11.226 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (261B)
+```
+
+## #51    03:31:11.226 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (261B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1508,7 +1712,11 @@
     }
   }
 }
-#52    03:31:11.227 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (201B)
+```
+
+## #52    03:31:11.227 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (201B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1523,7 +1731,11 @@
     }
   }
 }
-#53    03:31:11.237 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #53    03:31:11.237 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1536,7 +1748,11 @@
     }
   }
 }
-#54    03:31:11.244 OUT (agy->Zed) RESPONSE id=e4dc8153-f326-42fd-9b96-0594d5450daf [6277.0 ms for session/prompt] (229B)
+```
+
+## #54    03:31:11.244 OUT (agy->Zed) RESPONSE id=e4dc8153-f326-42fd-9b96-0594d5450daf [6277.0 ms for session/prompt] (229B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1552,7 +1768,11 @@
   },
   "id": "e4dc8153-f326-42fd-9b96-0594d5450daf"
 }
-#55    03:31:15.703 IN  (Zed->agy) REQUEST session/prompt id=d21d7111-6623-4607-8264-ea40cdcb2d26 (189B)
+```
+
+## #55    03:31:15.703 IN  (Zed->agy) REQUEST session/prompt id=d21d7111-6623-4607-8264-ea40cdcb2d26 (189B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "d21d7111-6623-4607-8264-ea40cdcb2d26",
@@ -1567,7 +1787,11 @@
     ]
   }
 }
-#56    03:31:20.152 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #56    03:31:20.152 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1580,7 +1804,11 @@
     }
   }
 }
-#57    03:31:20.160 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (487B)
+```
+
+## #57    03:31:20.160 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (487B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1611,7 +1839,11 @@
     }
   }
 }
-#58    03:31:20.165 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (580B)
+```
+
+## #58    03:31:20.165 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (580B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1650,7 +1882,11 @@
     }
   }
 }
-#59    03:31:23.726 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (201B)
+```
+
+## #59    03:31:23.726 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (201B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1665,7 +1901,11 @@
     }
   }
 }
-#60    03:31:23.729 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (247B)
+```
+
+## #60    03:31:23.729 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (247B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1680,7 +1920,11 @@
     }
   }
 }
-#61    03:31:23.730 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (229B)
+```
+
+## #61    03:31:23.730 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (229B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1695,7 +1939,11 @@
     }
   }
 }
-#62    03:31:23.819 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #62    03:31:23.819 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1708,7 +1956,11 @@
     }
   }
 }
-#63    03:31:23.833 OUT (agy->Zed) RESPONSE id=d21d7111-6623-4607-8264-ea40cdcb2d26 [8130.3 ms for session/prompt] (229B)
+```
+
+## #63    03:31:23.833 OUT (agy->Zed) RESPONSE id=d21d7111-6623-4607-8264-ea40cdcb2d26 [8130.3 ms for session/prompt] (229B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1724,7 +1976,11 @@
   },
   "id": "d21d7111-6623-4607-8264-ea40cdcb2d26"
 }
-#64    03:31:29.355 IN  (Zed->agy) REQUEST session/prompt id=8e00064c-45e3-41e1-aaae-361c62397b99 (233B)
+```
+
+## #64    03:31:29.355 IN  (Zed->agy) REQUEST session/prompt id=8e00064c-45e3-41e1-aaae-361c62397b99 (233B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "8e00064c-45e3-41e1-aaae-361c62397b99",
@@ -1739,7 +1995,11 @@
     ]
   }
 }
-#65    03:31:34.470 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #65    03:31:34.470 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1752,7 +2012,11 @@
     }
   }
 }
-#66    03:31:34.476 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (446B)
+```
+
+## #66    03:31:34.476 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (446B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1778,7 +2042,11 @@
     }
   }
 }
-#67    03:31:34.490 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (1072B)
+```
+
+## #67    03:31:34.490 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (1072B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1817,7 +2085,11 @@
     }
   }
 }
-#68    03:31:36.337 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (199B)
+```
+
+## #68    03:31:36.337 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (199B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1832,7 +2104,11 @@
     }
   }
 }
-#69    03:31:36.342 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (235B)
+```
+
+## #69    03:31:36.342 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (235B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1847,7 +2123,11 @@
     }
   }
 }
-#70    03:31:36.435 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (230B)
+```
+
+## #70    03:31:36.435 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1862,7 +2142,11 @@
     }
   }
 }
-#71    03:31:36.546 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (237B)
+```
+
+## #71    03:31:36.546 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (237B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1877,7 +2161,11 @@
     }
   }
 }
-#72    03:31:36.649 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (223B)
+```
+
+## #72    03:31:36.649 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (223B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1892,7 +2180,11 @@
     }
   }
 }
-#73    03:31:36.683 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #73    03:31:36.683 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1905,7 +2197,11 @@
     }
   }
 }
-#74    03:31:36.692 OUT (agy->Zed) RESPONSE id=8e00064c-45e3-41e1-aaae-361c62397b99 [7337.3 ms for session/prompt] (230B)
+```
+
+## #74    03:31:36.692 OUT (agy->Zed) RESPONSE id=8e00064c-45e3-41e1-aaae-361c62397b99 [7337.3 ms for session/prompt] (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -1921,7 +2217,11 @@
   },
   "id": "8e00064c-45e3-41e1-aaae-361c62397b99"
 }
-#75    03:31:49.453 IN  (Zed->agy) REQUEST session/prompt id=0c1e5de5-154d-4e25-8d1c-03589f1678e6 (287B)
+```
+
+## #75    03:31:49.453 IN  (Zed->agy) REQUEST session/prompt id=0c1e5de5-154d-4e25-8d1c-03589f1678e6 (287B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "0c1e5de5-154d-4e25-8d1c-03589f1678e6",
@@ -1936,7 +2236,11 @@
     ]
   }
 }
-#76    03:31:53.734 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #76    03:31:53.734 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1949,7 +2253,11 @@
     }
   }
 }
-#77    03:31:53.741 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (573B)
+```
+
+## #77    03:31:53.741 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (573B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -1980,7 +2288,11 @@
     }
   }
 }
-#78    03:31:53.744 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (578B)
+```
+
+## #78    03:31:53.744 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (578B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2011,7 +2323,11 @@
     }
   }
 }
-#79    03:31:53.747 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (549B)
+```
+
+## #79    03:31:53.747 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (549B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2042,7 +2358,11 @@
     }
   }
 }
-#80    03:31:53.754 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (554B)
+```
+
+## #80    03:31:53.754 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (554B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2073,7 +2393,11 @@
     }
   }
 }
-#81    03:31:55.210 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (203B)
+```
+
+## #81    03:31:55.210 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (203B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2088,7 +2412,11 @@
     }
   }
 }
-#82    03:31:55.211 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (250B)
+```
+
+## #82    03:31:55.211 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (250B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2103,7 +2431,11 @@
     }
   }
 }
-#83    03:31:55.214 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (243B)
+```
+
+## #83    03:31:55.214 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (243B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2118,7 +2450,11 @@
     }
   }
 }
-#84    03:31:55.459 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (259B)
+```
+
+## #84    03:31:55.459 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (259B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2133,7 +2469,11 @@
     }
   }
 }
-#85    03:31:55.460 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (241B)
+```
+
+## #85    03:31:55.460 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (241B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2148,7 +2488,11 @@
     }
   }
 }
-#86    03:31:55.589 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (249B)
+```
+
+## #86    03:31:55.589 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (249B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2163,7 +2507,11 @@
     }
   }
 }
-#87    03:31:55.625 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #87    03:31:55.625 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2176,7 +2524,11 @@
     }
   }
 }
-#88    03:31:55.634 OUT (agy->Zed) RESPONSE id=0c1e5de5-154d-4e25-8d1c-03589f1678e6 [6180.7 ms for session/prompt] (230B)
+```
+
+## #88    03:31:55.634 OUT (agy->Zed) RESPONSE id=0c1e5de5-154d-4e25-8d1c-03589f1678e6 [6180.7 ms for session/prompt] (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2192,7 +2544,11 @@
   },
   "id": "0c1e5de5-154d-4e25-8d1c-03589f1678e6"
 }
-#89    03:32:20.620 IN  (Zed->agy) REQUEST session/prompt id=53453724-bdf5-4cf2-9915-4419791ef571 (281B)
+```
+
+## #89    03:32:20.620 IN  (Zed->agy) REQUEST session/prompt id=53453724-bdf5-4cf2-9915-4419791ef571 (281B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "53453724-bdf5-4cf2-9915-4419791ef571",
@@ -2207,7 +2563,11 @@
     ]
   }
 }
-#90    03:32:25.025 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #90    03:32:25.025 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2220,7 +2580,11 @@
     }
   }
 }
-#91    03:32:25.033 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (466B)
+```
+
+## #91    03:32:25.033 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (466B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2246,7 +2610,11 @@
     }
   }
 }
-#92    03:32:26.074 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (471B)
+```
+
+## #92    03:32:26.074 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (471B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2272,7 +2640,11 @@
     }
   }
 }
-#93    03:32:28.028 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (196B)
+```
+
+## #93    03:32:28.028 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (196B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2287,7 +2659,11 @@
     }
   }
 }
-#94    03:32:28.028 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (268B)
+```
+
+## #94    03:32:28.028 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (268B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2302,7 +2678,11 @@
     }
   }
 }
-#95    03:32:28.059 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (232B)
+```
+
+## #95    03:32:28.059 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (232B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2317,7 +2697,11 @@
     }
   }
 }
-#96    03:32:28.091 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #96    03:32:28.091 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2330,7 +2714,11 @@
     }
   }
 }
-#97    03:32:28.106 OUT (agy->Zed) RESPONSE id=53453724-bdf5-4cf2-9915-4419791ef571 [7486.1 ms for session/prompt] (229B)
+```
+
+## #97    03:32:28.106 OUT (agy->Zed) RESPONSE id=53453724-bdf5-4cf2-9915-4419791ef571 [7486.1 ms for session/prompt] (229B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2346,7 +2734,11 @@
   },
   "id": "53453724-bdf5-4cf2-9915-4419791ef571"
 }
-#98    03:33:41.986 IN  (Zed->agy) REQUEST session/prompt id=641317de-7444-4cba-97b2-93b4e8975ab3 (310693B)
+```
+
+## #98    03:33:41.986 IN  (Zed->agy) REQUEST session/prompt id=641317de-7444-4cba-97b2-93b4e8975ab3 (310693B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "641317de-7444-4cba-97b2-93b4e8975ab3",
@@ -2371,7 +2763,11 @@
     ]
   }
 }
-#99    03:33:46.788 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (206B)
+```
+
+## #99    03:33:46.788 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (206B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2386,7 +2782,11 @@
     }
   }
 }
-#100   03:33:46.881 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (290B)
+```
+
+## #100   03:33:46.881 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (290B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2401,7 +2801,11 @@
     }
   }
 }
-#101   03:33:47.061 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (263B)
+```
+
+## #101   03:33:47.061 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (263B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2416,7 +2820,11 @@
     }
   }
 }
-#102   03:33:47.313 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (279B)
+```
+
+## #102   03:33:47.313 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (279B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2431,7 +2839,11 @@
     }
   }
 }
-#103   03:33:47.587 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (292B)
+```
+
+## #103   03:33:47.587 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (292B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2446,7 +2858,11 @@
     }
   }
 }
-#104   03:33:47.894 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (290B)
+```
+
+## #104   03:33:47.894 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (290B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2461,7 +2877,11 @@
     }
   }
 }
-#105   03:33:47.998 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (268B)
+```
+
+## #105   03:33:47.998 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (268B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2476,7 +2896,11 @@
     }
   }
 }
-#106   03:33:48.202 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (264B)
+```
+
+## #106   03:33:48.202 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (264B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2491,7 +2915,11 @@
     }
   }
 }
-#107   03:33:48.406 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (252B)
+```
+
+## #107   03:33:48.406 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (252B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2506,7 +2934,11 @@
     }
   }
 }
-#108   03:33:48.612 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (278B)
+```
+
+## #108   03:33:48.612 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (278B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2521,7 +2953,11 @@
     }
   }
 }
-#109   03:33:48.793 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (260B)
+```
+
+## #109   03:33:48.793 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (260B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2536,7 +2972,11 @@
     }
   }
 }
-#110   03:33:48.907 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #110   03:33:48.907 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2549,7 +2989,11 @@
     }
   }
 }
-#111   03:33:48.921 OUT (agy->Zed) RESPONSE id=641317de-7444-4cba-97b2-93b4e8975ab3 [6935.0 ms for session/prompt] (230B)
+```
+
+## #111   03:33:48.921 OUT (agy->Zed) RESPONSE id=641317de-7444-4cba-97b2-93b4e8975ab3 [6935.0 ms for session/prompt] (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2565,7 +3009,11 @@
   },
   "id": "641317de-7444-4cba-97b2-93b4e8975ab3"
 }
-#112   03:34:01.098 IN  (Zed->agy) REQUEST session/prompt id=7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa (268B)
+```
+
+## #112   03:34:01.098 IN  (Zed->agy) REQUEST session/prompt id=7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa (268B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa",
@@ -2580,7 +3028,11 @@
     ]
   }
 }
-#113   03:34:06.659 IN  (Zed->agy) NOTIFICATION session/cancel (106B)
+```
+
+## #113   03:34:06.659 IN  (Zed->agy) NOTIFICATION session/cancel (106B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/cancel",
@@ -2588,7 +3040,11 @@
     "sessionId": "24c99bcf-c533-4b62-be15-197a37b1bc86"
   }
 }
-#114   03:34:06.673 OUT (agy->Zed) RESPONSE id=7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa [5575.4 ms for session/prompt] (98B)
+```
+
+## #114   03:34:06.673 OUT (agy->Zed) RESPONSE id=7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa [5575.4 ms for session/prompt] (98B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2596,7 +3052,11 @@
   },
   "id": "7bf7d3ff-7ae7-4cb9-af45-0947d90ff2fa"
 }
-#115   03:34:21.187 IN  (Zed->agy) REQUEST session/prompt id=7985ec56-7ed6-44b6-adfe-4bbdc48b4722 (195B)
+```
+
+## #115   03:34:21.187 IN  (Zed->agy) REQUEST session/prompt id=7985ec56-7ed6-44b6-adfe-4bbdc48b4722 (195B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "7985ec56-7ed6-44b6-adfe-4bbdc48b4722",
@@ -2611,7 +3071,11 @@
     ]
   }
 }
-#116   03:34:32.453 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #116   03:34:32.453 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2624,7 +3088,11 @@
     }
   }
 }
-#117   03:34:32.458 OUT (agy->Zed) RESPONSE id=7985ec56-7ed6-44b6-adfe-4bbdc48b4722 [11271.2 ms for session/prompt] (230B)
+```
+
+## #117   03:34:32.458 OUT (agy->Zed) RESPONSE id=7985ec56-7ed6-44b6-adfe-4bbdc48b4722 [11271.2 ms for session/prompt] (230B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2640,7 +3108,11 @@
   },
   "id": "7985ec56-7ed6-44b6-adfe-4bbdc48b4722"
 }
-#118   03:34:44.360 IN  (Zed->agy) REQUEST session/set_config_option id=c6938d82-b2da-4f54-8fe5-984831100aaa (208B)
+```
+
+## #118   03:34:44.360 IN  (Zed->agy) REQUEST session/set_config_option id=c6938d82-b2da-4f54-8fe5-984831100aaa (208B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "c6938d82-b2da-4f54-8fe5-984831100aaa",
@@ -2651,7 +3123,11 @@
     "value": "gemini-4-hydrogen"
   }
 }
-#119   03:34:44.362 OUT (agy->Zed) RESPONSE id=c6938d82-b2da-4f54-8fe5-984831100aaa [2.3 ms for session/set_config_option] (1185B)
+```
+
+## #119   03:34:44.362 OUT (agy->Zed) RESPONSE id=c6938d82-b2da-4f54-8fe5-984831100aaa [2.3 ms for session/set_config_option] (1185B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2738,7 +3214,11 @@
   },
   "id": "c6938d82-b2da-4f54-8fe5-984831100aaa"
 }
-#120   03:34:44.363 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1268B)
+```
+
+## #120   03:34:44.363 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1268B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2829,7 +3309,11 @@
     }
   }
 }
-#121   03:34:44.382 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #121   03:34:44.382 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2918,7 +3402,11 @@
     }
   }
 }
-#122   03:34:48.497 IN  (Zed->agy) REQUEST session/prompt id=b888dbba-8709-469a-9ff1-6916da8da806 (215B)
+```
+
+## #122   03:34:48.497 IN  (Zed->agy) REQUEST session/prompt id=b888dbba-8709-469a-9ff1-6916da8da806 (215B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "b888dbba-8709-469a-9ff1-6916da8da806",
@@ -2933,7 +3421,11 @@
     ]
   }
 }
-#123   03:34:55.283 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (197B)
+```
+
+## #123   03:34:55.283 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (197B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2948,7 +3440,11 @@
     }
   }
 }
-#124   03:34:55.439 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #124   03:34:55.439 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -2961,7 +3457,11 @@
     }
   }
 }
-#125   03:34:55.446 OUT (agy->Zed) RESPONSE id=b888dbba-8709-469a-9ff1-6916da8da806 [6949.8 ms for session/prompt] (227B)
+```
+
+## #125   03:34:55.446 OUT (agy->Zed) RESPONSE id=b888dbba-8709-469a-9ff1-6916da8da806 [6949.8 ms for session/prompt] (227B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -2977,7 +3477,11 @@
   },
   "id": "b888dbba-8709-469a-9ff1-6916da8da806"
 }
-#126   03:35:10.349 IN  (Zed->agy) REQUEST session/set_config_option id=f669d7d6-b89b-4e6b-bde9-284875f1ca55 (194B)
+```
+
+## #126   03:35:10.349 IN  (Zed->agy) REQUEST session/set_config_option id=f669d7d6-b89b-4e6b-bde9-284875f1ca55 (194B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "f669d7d6-b89b-4e6b-bde9-284875f1ca55",
@@ -2988,7 +3492,11 @@
     "value": "plan"
   }
 }
-#127   03:35:10.351 OUT (agy->Zed) RESPONSE id=f669d7d6-b89b-4e6b-bde9-284875f1ca55 [1.6 ms for session/set_config_option] (1182B)
+```
+
+## #127   03:35:10.351 OUT (agy->Zed) RESPONSE id=f669d7d6-b89b-4e6b-bde9-284875f1ca55 [1.6 ms for session/set_config_option] (1182B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -3075,7 +3583,11 @@
   },
   "id": "f669d7d6-b89b-4e6b-bde9-284875f1ca55"
 }
-#128   03:35:10.351 OUT (agy->Zed) NOTIFICATION session/update (current_mode_update) (178B)
+```
+
+## #128   03:35:10.351 OUT (agy->Zed) NOTIFICATION session/update (current_mode_update) (178B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3087,7 +3599,11 @@
     }
   }
 }
-#129   03:35:10.352 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1265B)
+```
+
+## #129   03:35:10.352 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1265B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3178,7 +3694,11 @@
     }
   }
 }
-#130   03:35:10.364 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #130   03:35:10.364 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3267,7 +3787,11 @@
     }
   }
 }
-#131   03:35:15.041 IN  (Zed->agy) REQUEST session/set_config_option id=553db60f-a6eb-4c2e-9253-aa4edc632b3f (207B)
+```
+
+## #131   03:35:15.041 IN  (Zed->agy) REQUEST session/set_config_option id=553db60f-a6eb-4c2e-9253-aa4edc632b3f (207B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "553db60f-a6eb-4c2e-9253-aa4edc632b3f",
@@ -3278,7 +3802,11 @@
     "value": "gemini-3.8-flash"
   }
 }
-#132   03:35:15.043 OUT (agy->Zed) RESPONSE id=553db60f-a6eb-4c2e-9253-aa4edc632b3f [2.3 ms for session/set_config_option] (1148B)
+```
+
+## #132   03:35:15.043 OUT (agy->Zed) RESPONSE id=553db60f-a6eb-4c2e-9253-aa4edc632b3f [2.3 ms for session/set_config_option] (1148B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -3361,7 +3889,11 @@
   },
   "id": "553db60f-a6eb-4c2e-9253-aa4edc632b3f"
 }
-#133   03:35:15.044 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1231B)
+```
+
+## #133   03:35:15.044 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1231B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3448,7 +3980,11 @@
     }
   }
 }
-#134   03:35:15.064 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #134   03:35:15.064 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3537,7 +4073,11 @@
     }
   }
 }
-#135   03:35:17.321 IN  (Zed->agy) REQUEST session/prompt id=1462a0b7-e4e2-4854-bb1f-28bfc791699d (214B)
+```
+
+## #135   03:35:17.321 IN  (Zed->agy) REQUEST session/prompt id=1462a0b7-e4e2-4854-bb1f-28bfc791699d (214B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "1462a0b7-e4e2-4854-bb1f-28bfc791699d",
@@ -3552,7 +4092,11 @@
     ]
   }
 }
-#136   03:35:23.331 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #136   03:35:23.331 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3565,7 +4109,11 @@
     }
   }
 }
-#137   03:35:23.338 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (1946B)
+```
+
+## #137   03:35:23.338 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (1946B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3606,7 +4154,11 @@
     }
   }
 }
-#138   03:35:23.344 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (2531B)
+```
+
+## #138   03:35:23.344 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (2531B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3655,7 +4207,11 @@
     }
   }
 }
-#139   03:35:25.696 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (197B)
+```
+
+## #139   03:35:25.696 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (197B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3670,7 +4226,11 @@
     }
   }
 }
-#140   03:35:25.697 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (256B)
+```
+
+## #140   03:35:25.697 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (256B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3685,7 +4245,11 @@
     }
   }
 }
-#141   03:35:25.790 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (246B)
+```
+
+## #141   03:35:25.790 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (246B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3700,7 +4264,11 @@
     }
   }
 }
-#142   03:35:25.847 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (228B)
+```
+
+## #142   03:35:25.847 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (228B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3715,7 +4283,11 @@
     }
   }
 }
-#143   03:35:25.993 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (223B)
+```
+
+## #143   03:35:25.993 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (223B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3730,7 +4302,11 @@
     }
   }
 }
-#144   03:35:26.199 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (275B)
+```
+
+## #144   03:35:26.199 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (275B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3745,7 +4321,11 @@
     }
   }
 }
-#145   03:35:26.201 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #145   03:35:26.201 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3758,7 +4338,11 @@
     }
   }
 }
-#146   03:35:26.211 OUT (agy->Zed) RESPONSE id=1462a0b7-e4e2-4854-bb1f-28bfc791699d [8889.8 ms for session/prompt] (231B)
+```
+
+## #146   03:35:26.211 OUT (agy->Zed) RESPONSE id=1462a0b7-e4e2-4854-bb1f-28bfc791699d [8889.8 ms for session/prompt] (231B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -3774,7 +4358,11 @@
   },
   "id": "1462a0b7-e4e2-4854-bb1f-28bfc791699d"
 }
-#147   03:39:27.020 IN  (Zed->agy) REQUEST session/set_config_option id=de8efea1-764a-4506-b524-522946a5c72a (203B)
+```
+
+## #147   03:39:27.020 IN  (Zed->agy) REQUEST session/set_config_option id=de8efea1-764a-4506-b524-522946a5c72a (203B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "de8efea1-764a-4506-b524-522946a5c72a",
@@ -3785,7 +4373,11 @@
     "value": "high"
   }
 }
-#148   03:39:27.022 OUT (agy->Zed) RESPONSE id=de8efea1-764a-4506-b524-522946a5c72a [2.1 ms for session/set_config_option] (1149B)
+```
+
+## #148   03:39:27.022 OUT (agy->Zed) RESPONSE id=de8efea1-764a-4506-b524-522946a5c72a [2.1 ms for session/set_config_option] (1149B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -3868,7 +4460,11 @@
   },
   "id": "de8efea1-764a-4506-b524-522946a5c72a"
 }
-#149   03:39:27.022 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1232B)
+```
+
+## #149   03:39:27.022 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1232B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -3955,7 +4551,11 @@
     }
   }
 }
-#150   03:39:27.036 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #150   03:39:27.036 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4044,7 +4644,11 @@
     }
   }
 }
-#151   03:40:36.504 IN  (Zed->agy) REQUEST session/prompt id=fe27b7b2-4366-463d-a5da-ea31e9f9d36a (256B)
+```
+
+## #151   03:40:36.504 IN  (Zed->agy) REQUEST session/prompt id=fe27b7b2-4366-463d-a5da-ea31e9f9d36a (256B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "fe27b7b2-4366-463d-a5da-ea31e9f9d36a",
@@ -4059,7 +4663,11 @@
     ]
   }
 }
-#152   03:40:44.159 OUT (agy->Zed) NOTIFICATION session/update (agent_thought_chunk) (546B)
+```
+
+## #152   03:40:44.159 OUT (agy->Zed) NOTIFICATION session/update (agent_thought_chunk) (546B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4074,7 +4682,11 @@
     }
   }
 }
-#153   03:40:46.820 OUT (agy->Zed) NOTIFICATION session/update (agent_thought_chunk) (400B)
+```
+
+## #153   03:40:46.820 OUT (agy->Zed) NOTIFICATION session/update (agent_thought_chunk) (400B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4089,7 +4701,11 @@
     }
   }
 }
-#154   03:40:52.341 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #154   03:40:52.341 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4102,7 +4718,11 @@
     }
   }
 }
-#155   03:40:52.347 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (3901B)
+```
+
+## #155   03:40:52.347 OUT (agy->Zed) NOTIFICATION session/update (tool_call) (3901B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4143,7 +4763,11 @@
     }
   }
 }
-#156   03:40:52.349 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (5435B)
+```
+
+## #156   03:40:52.349 OUT (agy->Zed) NOTIFICATION session/update (tool_call_update) (5435B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4192,7 +4816,11 @@
     }
   }
 }
-#157   03:40:56.122 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (252B)
+```
+
+## #157   03:40:56.122 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (252B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4207,7 +4835,11 @@
     }
   }
 }
-#158   03:40:56.122 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (248B)
+```
+
+## #158   03:40:56.122 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (248B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4222,7 +4854,11 @@
     }
   }
 }
-#159   03:40:56.227 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (237B)
+```
+
+## #159   03:40:56.227 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (237B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4237,7 +4873,11 @@
     }
   }
 }
-#160   03:40:56.407 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (222B)
+```
+
+## #160   03:40:56.407 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (222B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4252,7 +4892,11 @@
     }
   }
 }
-#161   03:40:56.568 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (300B)
+```
+
+## #161   03:40:56.568 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (300B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4267,7 +4911,11 @@
     }
   }
 }
-#162   03:40:56.623 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (192B)
+```
+
+## #162   03:40:56.623 OUT (agy->Zed) NOTIFICATION session/update (agent_message_chunk) (192B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4282,7 +4930,11 @@
     }
   }
 }
-#163   03:40:56.665 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+```
+
+## #163   03:40:56.665 OUT (agy->Zed) NOTIFICATION session/update (usage_update) (176B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4295,7 +4947,11 @@
     }
   }
 }
-#164   03:40:56.678 OUT (agy->Zed) RESPONSE id=fe27b7b2-4366-463d-a5da-ea31e9f9d36a [20174.3 ms for session/prompt] (234B)
+```
+
+## #164   03:40:56.678 OUT (agy->Zed) RESPONSE id=fe27b7b2-4366-463d-a5da-ea31e9f9d36a [20174.3 ms for session/prompt] (234B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -4311,7 +4967,11 @@
   },
   "id": "fe27b7b2-4366-463d-a5da-ea31e9f9d36a"
 }
-#165   03:41:50.361 IN  (Zed->agy) REQUEST session/set_config_option id=0dee889e-66a7-499c-b9f1-c349374dd178 (202B)
+```
+
+## #165   03:41:50.361 IN  (Zed->agy) REQUEST session/set_config_option id=0dee889e-66a7-499c-b9f1-c349374dd178 (202B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "0dee889e-66a7-499c-b9f1-c349374dd178",
@@ -4322,7 +4982,11 @@
     "value": "low"
   }
 }
-#166   03:41:50.364 OUT (agy->Zed) RESPONSE id=0dee889e-66a7-499c-b9f1-c349374dd178 [2.3 ms for session/set_config_option] (1148B)
+```
+
+## #166   03:41:50.364 OUT (agy->Zed) RESPONSE id=0dee889e-66a7-499c-b9f1-c349374dd178 [2.3 ms for session/set_config_option] (1148B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -4405,7 +5069,11 @@
   },
   "id": "0dee889e-66a7-499c-b9f1-c349374dd178"
 }
-#167   03:41:50.365 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1231B)
+```
+
+## #167   03:41:50.365 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1231B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4492,7 +5160,11 @@
     }
   }
 }
-#168   03:41:50.386 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #168   03:41:50.386 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4581,7 +5253,11 @@
     }
   }
 }
-#169   03:41:58.473 IN  (Zed->agy) REQUEST session/set_config_option id=2454875b-93aa-4293-9f2d-5a21af7724fa (197B)
+```
+
+## #169   03:41:58.473 IN  (Zed->agy) REQUEST session/set_config_option id=2454875b-93aa-4293-9f2d-5a21af7724fa (197B)
+
+```json
 {
   "jsonrpc": "2.0",
   "id": "2454875b-93aa-4293-9f2d-5a21af7724fa",
@@ -4592,7 +5268,11 @@
     "value": "default"
   }
 }
-#170   03:41:58.475 OUT (agy->Zed) RESPONSE id=2454875b-93aa-4293-9f2d-5a21af7724fa [1.6 ms for session/set_config_option] (1151B)
+```
+
+## #170   03:41:58.475 OUT (agy->Zed) RESPONSE id=2454875b-93aa-4293-9f2d-5a21af7724fa [1.6 ms for session/set_config_option] (1151B)
+
+```json
 {
   "jsonrpc": "2.0",
   "result": {
@@ -4675,7 +5355,11 @@
   },
   "id": "2454875b-93aa-4293-9f2d-5a21af7724fa"
 }
-#171   03:41:58.475 OUT (agy->Zed) NOTIFICATION session/update (current_mode_update) (181B)
+```
+
+## #171   03:41:58.475 OUT (agy->Zed) NOTIFICATION session/update (current_mode_update) (181B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4687,7 +5371,11 @@
     }
   }
 }
-#172   03:41:58.476 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1234B)
+```
+
+## #172   03:41:58.476 OUT (agy->Zed) NOTIFICATION session/update (config_option_update) (1234B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4774,7 +5462,11 @@
     }
   }
 }
-#173   03:41:58.496 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+```
+
+## #173   03:41:58.496 OUT (agy->Zed) NOTIFICATION session/update (available_commands_update) (6392B)
+
+```json
 {
   "jsonrpc": "2.0",
   "method": "session/update",
@@ -4863,4 +5555,6 @@
     }
   }
 }
+```
+
 
