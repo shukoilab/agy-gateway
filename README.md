@@ -119,6 +119,14 @@ pnpm run build
 node --env-file=.env dist/index.js
 ```
 
+#### Production Deployment (PM2 + Bun)
+
+Build `dist/` first, then start the daemon with `bun` as the PM2 interpreter (ensure environment variables from `.env` are exported or loaded in your shell/process environment):
+
+```bash
+pnpm run build && pm2 start dist/index.js --interpreter bun --name agy-gateway
+```
+
 ### 5. Smoke Test
 
 ```bash
