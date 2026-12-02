@@ -9,7 +9,6 @@ import type { CanonicalMessage } from "../../src/types/canonical.js";
 const CONFIG = {
   model: "gemini-4-hydrogen",
   thoughtLevel: "low",
-  system: "You are a coding assistant.",
   tools: [],
   toolChoice: null,
   responseFormat: null,

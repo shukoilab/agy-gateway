@@ -13,6 +13,7 @@ import {
 import { canonicalizeArguments, fingerprintMessage } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
 import { SessionIndex, type StoredSession } from "../../canonical/session-index.js";
+import { extractToolTurn } from "../../canonical/tool-turn.js";
 import type { GatewayConfig } from "../../config.js";
 import type { ReverseMcpBridge } from "../../mcp/bridge.js";
 import type { LoopbackMcpServer } from "../../mcp/server.js";
@@ -48,19 +49,28 @@ function stripJsonCodeFence(text: string): string {
   return match ? match[1].trim() : text;
 }
 
-function extractTrailingToolMessages(
-  messages: CanonicalMessage[],
-): Array<Extract<CanonicalMessage, { role: "tool" }>> {
-  const trailing: Array<Extract<CanonicalMessage, { role: "tool" }>> = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (msg.role === "tool") {
-      trailing.unshift(msg);
-    } else {
-      break;
-    }
-  }
-  return trailing;
+/**
+ * @purpose Classify why a trailing-tool turn cannot resume its suspended worker.
+ * @param candidate Worker found by tool-call id, or undefined.
+ * @param expected Expected tool-call ids recorded when the batch was flushed.
+ * @param incoming Tool-call ids from the trailing `role: "tool"` messages.
+ * @param configHash Config hash of the incoming request.
+ * @returns A short reason string when resumption must be refused, else null.
+ */
+function toolResumeRejectReason(
+  candidate: AgyWorker | undefined,
+  expected: string[],
+  incoming: string[],
+  configHash: string,
+  hasActivePrompt: boolean,
+): string | null {
+  if (!candidate) return "worker_gone";
+  if (candidate.state !== "SUSPENDED_ON_TOOL") return `state_${candidate.state}`;
+  if (candidate.configHash !== configHash) return "config_changed";
+  if (!hasActivePrompt) return "no_active_prompt";
+  if (expected.length !== incoming.length) return "id_count_mismatch";
+  if (!incoming.every((id) => expected.includes(id))) return "id_set_mismatch";
+  return null;
 }
 
 export async function handleChatCompletions(
@@ -97,21 +107,34 @@ export async function handleChatCompletions(
   let worker: AgyWorker | null = null;
   let pendingToolResults: Array<{ toolCallId: string; content: string }> | null = null;
 
-  const trailingTools = extractTrailingToolMessages(icr.messages);
+  const toolTurn = extractToolTurn(icr.messages);
+  const trailingTools = toolTurn?.toolMessages ?? [];
+  reqLog.debug(
+    {
+      roles: icr.messages.map((m) => m.role),
+      toolCalls: icr.messages
+        .filter((m) => m.role === "assistant")
+        .flatMap((m) => (m.role === "assistant" ? m.toolCalls.map((t) => t.name) : [])),
+      toolResultIds: trailingTools.map((t) => t.toolCallId),
+      hasMetadataSuffix: toolTurn?.metadataSuffix != null,
+      tools: icr.tools.length,
+    },
+    "incoming request shape",
+  );
   if (trailingTools.length > 0) {
     const toolIds = trailingTools.map((t) => t.toolCallId);
     const matchedWorkerId = bridge.findWorkerForToolCalls(toolIds);
     const candidate = matchedWorkerId ? pool.getWorker(matchedWorkerId) : undefined;
 
-    const expectedMatch =
-      candidate !== undefined &&
-      candidate.state === "SUSPENDED_ON_TOOL" &&
-      candidate.configHash === icr.configHash &&
-      candidate.activePromptPromise !== null &&
-      candidate.expectedToolCallIds.length === toolIds.length &&
-      toolIds.every((id) => candidate.expectedToolCallIds.includes(id));
+    const rejectReason = toolResumeRejectReason(
+      candidate,
+      candidate?.expectedToolCallIds ?? [],
+      toolIds,
+      icr.configHash,
+      candidate?.activePromptPromise !== null && candidate !== undefined,
+    );
 
-    if (expectedMatch && candidate) {
+    if (rejectReason === null && candidate) {
       route = "tool_resume";
       worker = candidate;
       worker.state = "GENERATING";
@@ -120,7 +143,27 @@ export async function handleChatCompletions(
         toolCallId: t.toolCallId,
         content: t.content,
       }));
+      // A metadata-only user tail (OpenCode `<system-update>`, Cline `<environment_details>`) is a
+      // real turn the model should see, but resuming delivers tool results only. Append it to the
+      // last result so no client content is silently dropped; the cold path would show it as well.
+      if (toolTurn?.metadataSuffix && pendingToolResults.length > 0) {
+        const last = pendingToolResults[pendingToolResults.length - 1];
+        last.content = `${last.content}\n\n${toolTurn.metadataSuffix}`;
+      }
     } else {
+      if (rejectReason !== null) {
+        reqLog.debug(
+          {
+            reason: rejectReason,
+            toolIds,
+            matchedWorkerId,
+            workerState: candidate?.state,
+            expectedToolCallIds: candidate?.expectedToolCallIds,
+            hasActivePrompt: candidate?.activePromptPromise !== null,
+          },
+          "tool_resume rejected",
+        );
+      }
       const orphanWorkerId = bridge.findAnyWorkerForToolCalls(toolIds);
       if (orphanWorkerId) {
         const orphan = pool.getWorker(orphanWorkerId);
@@ -148,8 +191,8 @@ export async function handleChatCompletions(
   const liveClaim =
     reuseEligible &&
     bucketKey !== null &&
-    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
-      ? pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false, icr.systemLines)
+      ? pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false, icr.systemLines)
       : null;
 
   if (liveClaim?.liveWorker && bucketKey) {
@@ -167,12 +210,13 @@ export async function handleChatCompletions(
     reuseEligible &&
     !worker &&
     bucketKey &&
-    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true, icr.systemLines)
   ) {
     resumeWorker = await pool.claimStandbyOrSpawn();
     if (pool.canResume(resumeWorker)) {
       stored =
-        pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)?.stored ?? null;
+        pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true, icr.systemLines)
+          ?.stored ?? null;
     }
   }
 
@@ -481,6 +525,7 @@ export async function handleChatCompletions(
               thoughtLevel: icr.thoughtLevel,
               useMcp: icr.tools.length > 0 && icr.toolChoice !== "none",
               workerId: activeWorker.id,
+              systemLines: icr.systemLines,
             },
           );
         }

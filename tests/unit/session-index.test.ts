@@ -29,6 +29,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 0,
@@ -48,6 +49,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 0,
@@ -67,6 +69,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1", "m2"),
       bytes: 0,
       lastUsedAt: 0,
@@ -84,6 +87,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0"),
       bytes: 0,
       lastUsedAt: 0,
@@ -101,6 +105,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 1,
@@ -110,6 +115,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1", "m2"),
       bytes: 0,
       lastUsedAt: 0,
@@ -127,6 +133,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 0,
@@ -143,6 +150,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("a0"),
       bytes: 0,
       lastUsedAt: 0,
@@ -162,6 +170,7 @@ describe("SessionIndex prefix proof", () => {
         model: "m",
         thoughtLevel: "medium",
         useMcp: false,
+        systemLines: [],
         fingerprints: fp(`k${i}`),
         bytes: 0,
         lastUsedAt: i,
@@ -184,6 +193,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: true,
+      systemLines: [],
       fingerprints: fp("m0"),
       bytes: 0,
       lastUsedAt: 0,
@@ -204,6 +214,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 0,
@@ -225,6 +236,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0"),
       bytes: 0,
       lastUsedAt: 0,
@@ -242,6 +254,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0", "m1"),
       bytes: 0,
       lastUsedAt: 0,
@@ -264,6 +277,7 @@ describe("SessionIndex prefix proof", () => {
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
+      systemLines: [],
       fingerprints: fp("m0"),
       bytes: 0,
       lastUsedAt: 0,
@@ -288,11 +302,73 @@ describe("SessionIndex prefix proof", () => {
         model: "m",
         thoughtLevel: "medium",
         useMcp: false,
+        systemLines: [],
         fingerprints: fp(...Array.from({ length: len }, (_, i) => `m${i}`)),
         bytes: 0,
         lastUsedAt: 0,
       });
     }
     expect(idx.take(bucket, fp("m0", "m1", "m2"), false, false)?.sessionId).toBe("s-long");
+  });
+
+  it("tolerates a plugin line inserted into the system prompt between turns", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    // Turn 1 prompt: two lines. Turn 2 prompt: the same two lines plus an injected hint line.
+    idx.register(bucket, {
+      sessionId: "s1",
+      workerId: null,
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      systemLines: ["hash-a", "hash-b"],
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+    expect(
+      idx.peek(bucket, fp("m0", "m1"), false, false, ["hash-a", "hash-hint", "hash-b"]),
+    ).not.toBeNull();
+    // The inserted line may also disappear again on a later turn.
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false, ["hash-a", "hash-b"])).not.toBeNull();
+  });
+
+  it("refuses a session whose system instruction line actually changed", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      workerId: null,
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      systemLines: ["hash-a", "hash-b"],
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+    // Same line count, different instruction: a real drift, not an insertion.
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false, ["hash-a", "hash-EDITED"])).toBeNull();
+    // Reordering is an edit too, never an insertion.
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false, ["hash-b", "hash-a"])).toBeNull();
+  });
+
+  it("refuses drift larger than the configured tolerance", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      workerId: null,
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      systemLines: ["hash-a", "hash-b"],
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+    // A wholesale rewrite of the prompt is not line drift; it must fall back to cold.
+    const wholesale = Array.from({ length: 64 }, (_, i) => `other-${i}`);
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false, wholesale)).toBeNull();
   });
 });

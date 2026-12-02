@@ -26,6 +26,13 @@ export interface StoredSession {
    * server it was created with cannot execute tools, so a tool-scope change invalidates the entry.
    */
   useMcp: boolean;
+  /**
+   * Per-line fingerprints of the system prompt the session was created with. Compared against the
+   * incoming prompt as a line subsequence; a pure insertion/removal is tolerated, an edited or
+   * reordered line is not. The upstream session cannot change its system prompt mid-flight, so a
+   * tolerated drift is the only useful leniency here.
+   */
+  systemLines: string[];
   /** `fingerprints[i]` = SHA-256 of canonical message `i`. */
   fingerprints: string[];
   bytes: number;
@@ -43,8 +50,8 @@ export interface SessionIndexStats {
 }
 
 function sessionBytes(entry: StoredSession): number {
-  // 64 hex chars per fingerprint + ~64 bytes of fixed bookkeeping per session.
-  return entry.fingerprints.length * 64 + 64;
+  // 64 hex chars per fingerprint, 16 per system line, ~64 bytes of fixed bookkeeping per session.
+  return entry.fingerprints.length * 64 + entry.systemLines.length * 16 + 64;
 }
 
 /**
@@ -60,6 +67,48 @@ function isPrefixOf(stored: string[], incoming: string[]): boolean {
     if (stored[i] !== incoming[i]) return false;
   }
   return true;
+}
+
+/**
+ * @purpose Greedy order-preserving containment test over line fingerprints.
+ * @param needle Lines expected to appear, in order.
+ * @param haystack Lines to search.
+ * @returns `true` when every `needle` element occurs in `haystack` in the same relative order.
+ * @invariants O(haystack); never mutates inputs.
+ */
+function isLineSubsequence(needle: string[], haystack: string[]): boolean {
+  if (needle.length > haystack.length) return false;
+  let j = 0;
+  for (let i = 0; i < haystack.length && j < needle.length; i++) {
+    if (haystack[i] === needle[j]) j++;
+  }
+  return j === needle.length;
+}
+
+/**
+ * @purpose Decide whether a stored system prompt is compatible with the incoming one.
+ * @rationale Only a small pure whole-line insertion or removal is tolerated (verified real case: the
+ *   context-mode plugin injects a `ctx_resume` hint line on the first turn only, then drops it).
+ *   An edited/reordered line, or drift larger than `MAX_SYSTEM_DRIFT_LINES`, is a real instruction
+ *   change and must not reuse a session created under different instructions.
+ * @param stored Line fingerprints recorded at session creation.
+ * @param incoming Line fingerprints of the current request.
+ * @returns `true` when one is a line subsequence of the other and the drift stays bounded.
+ * @invariants O(stored + incoming); never mutates inputs.
+ */
+const MAX_SYSTEM_DRIFT_LINES = 16;
+
+function isSystemCompatible(stored: string[], incoming: string[]): boolean {
+  if (stored.length === incoming.length) {
+    // Same line count: only an exact match is compatible (no room for insert/remove drift).
+    for (let i = 0; i < stored.length; i++) {
+      if (stored[i] !== incoming[i]) return false;
+    }
+    return true;
+  }
+  const drift = Math.abs(stored.length - incoming.length);
+  if (drift > MAX_SYSTEM_DRIFT_LINES) return false;
+  return isLineSubsequence(stored, incoming) || isLineSubsequence(incoming, stored);
 }
 
 export class SessionIndex {
@@ -138,8 +187,9 @@ export class SessionIndex {
     fingerprints: string[],
     useMcp: boolean,
     requireDelta = true,
+    systemLines: string[] = [],
   ): StoredSession | null {
-    return this.findBest(bucketKey, fingerprints, useMcp, requireDelta);
+    return this.findBest(bucketKey, fingerprints, useMcp, requireDelta, systemLines);
   }
 
   private findBest(
@@ -147,12 +197,14 @@ export class SessionIndex {
     fingerprints: string[],
     useMcp: boolean,
     requireDelta: boolean,
+    systemLines: string[],
   ): StoredSession | null {
     const bucket = this.buckets.get(bucketKey);
     if (!bucket) return null;
     let best: StoredSession | null = null;
     for (const entry of bucket.byLength.values()) {
       if (entry.useMcp !== useMcp) continue;
+      if (!isSystemCompatible(entry.systemLines, systemLines)) continue;
       if (!isPrefixOf(entry.fingerprints, fingerprints)) continue;
       // Never resume with a delta below the configured minimum. A live worker continuing in place is
       // exempt: it holds the exact same history, so even a single new message is a valid continuation.
@@ -183,8 +235,9 @@ export class SessionIndex {
     fingerprints: string[],
     useMcp: boolean,
     requireDelta = true,
+    systemLines: string[] = [],
   ): StoredSession | null {
-    const best = this.findBest(bucketKey, fingerprints, useMcp, requireDelta);
+    const best = this.findBest(bucketKey, fingerprints, useMcp, requireDelta, systemLines);
     if (!best) return null;
 
     const sid = best.sessionId;

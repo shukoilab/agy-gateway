@@ -62,6 +62,12 @@ export interface InternalCanonicalRequest {
   ignoredParams: string[];
   configHash: string;
   /**
+   * Per-line fingerprints of `system`. The upstream ACP session cannot change its system prompt
+   * after `session/new`, so reuse compatibility is proven by line-subsequence containment rather
+   * than a full equality hash.
+   */
+  systemLines: string[];
+  /**
    * Per-message identity fingerprints (`f64[i]` = SHA-256 of canonical message `i`).
    * Used by the session-resume index to prove a stored conversation is a strict prefix
    * of this request; fed by `normalizeRequest` in the same pass that hashes the prefix.

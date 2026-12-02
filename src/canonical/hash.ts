@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { CanonicalMessage, CanonicalToolCall } from "../types/canonical.js";
 import type { ResponseFormat, ToolChoice, ToolDefinition } from "../types/openai.js";
+import { isMetadataOnly } from "./tool-turn.js";
 
 /**
  * @purpose Deterministic JSON Canonicalization Scheme (JCS-style recursive key-sorted serialization) and SHA-256 prefix hashing.
@@ -61,23 +62,54 @@ export function canonicalizeArguments(rawArgs: string): string {
 export interface ConfigHashInput {
   model: string;
   thoughtLevel: string;
-  system: string;
   tools: ToolDefinition[];
   toolChoice: ToolChoice | null;
   responseFormat: ResponseFormat | null;
 }
 
 /**
- * @purpose Compute deterministic SHA-256 hash of request configuration (model, thoughtLevel, system, tools, toolChoice, responseFormat).
- * @param input Canonical configuration fields.
+ * @purpose Compute deterministic SHA-256 hash of the structural request configuration.
+ * @rationale The system prompt is deliberately excluded. An ACP session applies `system` only at
+ *   `session/new` (`_meta.antigravity.systemPrompt.append`) and `session/resume` cannot change it,
+ *   so a system change can never be honoured on a reused session anyway — hashing it could only
+ *   force a cold rebuild. System compatibility is enforced separately by
+ *   `SessionIndex` via `systemLineHashesOf` + line-subsequence matching.
+ * @param input Structural configuration fields.
  * @returns 64-char hex SHA-256 configHash.
  */
 export function computeConfigHash(input: ConfigHashInput): string {
   return sha256Hex(canonicalJsonStringify(input));
 }
 
+/**
+ * @purpose Derive comparable per-line fingerprints of a system prompt.
+ * @rationale Clients and plugins inject or remove system lines between turns (verified: the
+ *   context-mode plugin inserts a `ctx_resume` hint on turn 1 only). Comparing line fingerprints
+ *   lets `SessionIndex` tolerate pure insertions/removals while still rejecting edited instructions.
+ * @param system Raw system prompt.
+ * @returns Non-empty trimmed lines hashed to 16 hex chars, in order.
+ * @invariants Order-preserving; blank lines carry no prompt semantics and are dropped.
+ */
+export function systemLineHashesOf(system: string): string[] {
+  const out: string[] = [];
+  for (const line of system.split("\n")) {
+    if (line.trim() === "") continue;
+    out.push(sha256Hex(line).slice(0, 16));
+  }
+  return out;
+}
+
 function toHashableMessage(msg: CanonicalMessage): unknown {
   if (msg.role === "user") {
+    // Metadata-only user messages (OpenCode `<system-update>`, Cline `<environment_details>`,
+    // Claude Code `<system-reminder>`) are regenerated on every turn with a fresh catalog body.
+    // Hashing them would change the prefix each turn and force a cold replay, so they hash as a
+    // constant marker. Their content is still forwarded upstream when the turn is executed.
+    const text = msg.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+    const hasImages = msg.parts.some((p) => p.type !== "text");
+    if (!hasImages && isMetadataOnly(text)) {
+      return { role: "user", parts: [{ type: "metadata" }] };
+    }
     return {
       role: "user",
       parts: msg.parts.map((p) =>

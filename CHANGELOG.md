@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.9] - 2026-12-02
+
+### Fixed
+- **Tool Resume Route:** `tool_resume` was never selected because OpenCode appends a metadata-only `<system-update>` user message after tool results. Replaced contiguous-tail extraction with `extractToolTurn()` which skips metadata-only user suffixes (OpenCode `<system-update>`, Cline `<environment_details>`, Claude Code `<system-reminder>`) and preserves them on resume. Verified live: `tool_resume` now fires with `cached>0`.
+- **System Prompt Drift:** The context-mode plugin injects a `ctx_resume` hint line on turn 1 only, changing `configHash` and forcing every conversation to `cold_fallback` on turn 2. System is now excluded from `configHash` and enforced as a compatibility gate via `systemLineHashesOf` + line-subsequence matching (bounded insert/remove tolerance ≤16 lines; edits/reorders rejected). Verified live: insertion drift → `warm_hit` on turn 2; edit drift → `cold_fallback` with new instruction honored.
+
+### Changed
+- **Session Identity:** Unified `warm_hit` and `session_resume` behind a single prefix-proof `SessionIndex`; exact-hash identity (`parentHash`, `committedHash`, `activeByHash`) removed entirely.
+- **Canonicalization:** Assistant text excluded from hashing (clients rewrite echoed text); metadata-only user messages hash as constant marker; tool-call identity unchanged.
+
 ## [4.0.8] - 2026-12-02
 
 ### Added

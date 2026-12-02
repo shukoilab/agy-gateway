@@ -13,6 +13,7 @@ import {
   computeConfigHash,
   fingerprintMessages,
   sha256Hex,
+  systemLineHashesOf,
 } from "./hash.js";
 
 /**
@@ -302,7 +303,6 @@ export async function normalizeRequest(
   const configHash = computeConfigHash({
     model,
     thoughtLevel,
-    system: canonicalSystem,
     tools: canonicalTools,
     toolChoice,
     responseFormat,
@@ -322,6 +322,7 @@ export async function normalizeRequest(
     includeUsage: req.stream_options?.include_usage ?? false,
     ignoredParams,
     configHash,
+    systemLines: systemLineHashesOf(canonicalSystem),
     fingerprints: fingerprintMessages(canonicalMessages),
   };
 }

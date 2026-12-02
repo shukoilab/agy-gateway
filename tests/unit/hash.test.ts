@@ -16,7 +16,6 @@ describe("Deterministic JCS & Prefix Hashing", () => {
     const h1 = computeConfigHash({
       model: "gemini-4-hydrogen",
       thoughtLevel: "medium",
-      system: "You are helpful.",
       tools: [],
       toolChoice: null,
       responseFormat: null,
@@ -24,7 +23,6 @@ describe("Deterministic JCS & Prefix Hashing", () => {
     const h2 = computeConfigHash({
       model: "gemini-4-hydrogen",
       thoughtLevel: "medium",
-      system: "You are helpful.",
       tools: [],
       toolChoice: null,
       responseFormat: null,
@@ -37,7 +35,6 @@ describe("Deterministic JCS & Prefix Hashing", () => {
     const configHash = computeConfigHash({
       model: "gemini-4-hydrogen",
       thoughtLevel: "medium",
-      system: "",
       tools: [],
       toolChoice: null,
       responseFormat: null,

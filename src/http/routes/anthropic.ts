@@ -10,6 +10,7 @@ import {
 import { canonicalizeArguments, fingerprintMessage } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
 import { SessionIndex, type StoredSession } from "../../canonical/session-index.js";
+import { extractToolTurn } from "../../canonical/tool-turn.js";
 import { anthropicMessageRequestSchema } from "../../types/anthropic.js";
 import type { CanonicalMessage, RouteType } from "../../types/canonical.js";
 import type { FinishReason, OpenAIToolCall } from "../../types/openai.js";
@@ -28,21 +29,6 @@ import type { CompletionDeps } from "./completions.js";
  * @purpose Handler for Anthropic Messages API `POST /v1/messages` (streaming & non-streaming).
  * @rationale Translates Anthropic payloads into canonical OpenAI requests and reuses Pattern C workers, Reverse-MCP bridge, and StreamGuard.
  */
-
-function extractTrailingToolMessages(
-  messages: CanonicalMessage[],
-): Array<Extract<CanonicalMessage, { role: "tool" }>> {
-  const trailing: Array<Extract<CanonicalMessage, { role: "tool" }>> = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (msg.role === "tool") {
-      trailing.unshift(msg);
-    } else {
-      break;
-    }
-  }
-  return trailing;
-}
 
 export async function handleAnthropicMessages(
   rawBody: unknown,
@@ -79,7 +65,8 @@ export async function handleAnthropicMessages(
   let worker: AgyWorker | null = null;
   let pendingToolResults: Array<{ toolCallId: string; content: string }> | null = null;
 
-  const trailingTools = extractTrailingToolMessages(icr.messages);
+  const toolTurn = extractToolTurn(icr.messages);
+  const trailingTools = toolTurn?.toolMessages ?? [];
   if (trailingTools.length > 0) {
     const toolIds = trailingTools.map((t) => t.toolCallId);
     const matchedWorkerId = bridge.findWorkerForToolCalls(toolIds);
@@ -102,6 +89,10 @@ export async function handleAnthropicMessages(
         toolCallId: t.toolCallId,
         content: t.content,
       }));
+      if (toolTurn?.metadataSuffix && pendingToolResults.length > 0) {
+        const last = pendingToolResults[pendingToolResults.length - 1];
+        last.content = `${last.content}\n\n${toolTurn.metadataSuffix}`;
+      }
     } else {
       const orphanWorkerId = bridge.findAnyWorkerForToolCalls(toolIds);
       if (orphanWorkerId) {
@@ -128,8 +119,8 @@ export async function handleAnthropicMessages(
   const liveClaim =
     reuseEligible &&
     bucketKey !== null &&
-    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
-      ? pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false, icr.systemLines)
+      ? pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false, icr.systemLines)
       : null;
 
   if (liveClaim?.liveWorker && bucketKey) {
@@ -147,12 +138,13 @@ export async function handleAnthropicMessages(
     reuseEligible &&
     !worker &&
     bucketKey &&
-    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true, icr.systemLines)
   ) {
     resumeWorker = await pool.claimStandbyOrSpawn();
     if (pool.canResume(resumeWorker)) {
       stored =
-        pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)?.stored ?? null;
+        pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true, icr.systemLines)
+          ?.stored ?? null;
     }
   }
 
@@ -473,6 +465,7 @@ export async function handleAnthropicMessages(
               thoughtLevel: icr.thoughtLevel,
               useMcp: icr.tools.length > 0 && icr.toolChoice !== "none",
               workerId: activeWorker.id,
+              systemLines: icr.systemLines,
             },
           );
         }

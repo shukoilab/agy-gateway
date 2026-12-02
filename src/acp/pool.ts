@@ -199,9 +199,16 @@ export class WorkerPool {
     fingerprints: string[],
     useMcp: boolean,
     requireDelta: boolean,
+    systemLines: string[],
   ): { stored: StoredSession; liveWorker: AgyWorker | null } | null {
     if (!canReuseSession(this.config)) return null;
-    const peeked = this.sessionIndex.peek(bucketKey, fingerprints, useMcp, requireDelta);
+    const peeked = this.sessionIndex.peek(
+      bucketKey,
+      fingerprints,
+      useMcp,
+      requireDelta,
+      systemLines,
+    );
     if (!peeked) return null;
 
     const liveWorker = peeked.workerId ? (this.allWorkers.get(peeked.workerId) ?? null) : null;
@@ -211,7 +218,13 @@ export class WorkerPool {
       return null;
     }
 
-    const taken = this.sessionIndex.take(bucketKey, fingerprints, useMcp, requireDelta);
+    const taken = this.sessionIndex.take(
+      bucketKey,
+      fingerprints,
+      useMcp,
+      requireDelta,
+      systemLines,
+    );
     if (!taken) return null;
     taken.workerId = liveWorker ? liveWorker.id : null;
     return { stored: taken, liveWorker };
@@ -225,9 +238,12 @@ export class WorkerPool {
     fingerprints: string[],
     useMcp: boolean,
     requireDelta: boolean,
+    systemLines: string[],
   ): boolean {
     if (!canReuseSession(this.config)) return false;
-    return this.sessionIndex.peek(bucketKey, fingerprints, useMcp, requireDelta) !== null;
+    return (
+      this.sessionIndex.peek(bucketKey, fingerprints, useMcp, requireDelta, systemLines) !== null
+    );
   }
 
   /**
@@ -241,7 +257,13 @@ export class WorkerPool {
     bucketKey: string,
     sessionId: string,
     fingerprints: string[],
-    meta: { model: string; thoughtLevel: string; useMcp: boolean; workerId: string | null },
+    meta: {
+      model: string;
+      thoughtLevel: string;
+      useMcp: boolean;
+      workerId: string | null;
+      systemLines: string[];
+    },
   ): void {
     if (!canReuseSession(this.config)) return;
     this.sessionIndex.register(bucketKey, {
@@ -250,6 +272,7 @@ export class WorkerPool {
       model: meta.model,
       thoughtLevel: meta.thoughtLevel,
       useMcp: meta.useMcp,
+      systemLines: meta.systemLines,
       fingerprints,
       bytes: 0,
       lastUsedAt: Date.now(),
