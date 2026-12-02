@@ -12,6 +12,11 @@ const envSchema = z
     GATEWAY_API_KEY: z.string().default(""),
     AGY_BIN_PATH: z.string().min(1).default("agy"),
     AGY_BIN_ARGS: z.string().default("acp"),
+    AGY_HTTP_PROXY: z
+      .string()
+      .default("")
+      .refine((v) => v === "" || URL.canParse(v), { message: "must be an http(s) URL or empty" }),
+    AGY_NO_PROXY: z.string().default("127.0.0.1,localhost"),
     ACP_CLIENT_NAME: z.string().min(1).default("zed"),
     ACP_CLIENT_TITLE: z.string().min(1).default("Zed"),
     ACP_CLIENT_VERSION: z

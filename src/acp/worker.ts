@@ -47,6 +47,38 @@ export interface PromptOutcome {
 const liveProcessGroups = new Set<number>();
 let exitHookInstalled = false;
 
+/**
+ * @purpose Per-child environment with the optional HTTP proxy applied to `agy` only.
+ * @rationale `agy` honours `HTTP(S)_PROXY` via Go's `ProxyFromEnvironment` (verified on 1.5.21: Go
+ *   binary, `net/http.ProxyFromEnvironment` linked, live `CONNECT` traffic observed). Setting the
+ *   vars on the child instead of the gateway process keeps the gateway's own upstream calls
+ *   (models.dev catalog, image fetch) untouched, and leaves the feature fully opt-in.
+ * @param base Parent environment record.
+ * @param proxy `AGY_HTTP_PROXY` value; empty disables the feature.
+ * @param noProxy `AGY_NO_PROXY` bypass list (loopback must stay direct, or the loopback MCP bridge breaks).
+ * @returns Environment record for the `agy` child.
+ * @invariants Never mutates `base`.
+ */
+export function buildChildEnv(
+  base: NodeJS.ProcessEnv,
+  proxy: string,
+  noProxy: string,
+): NodeJS.ProcessEnv {
+  if (proxy === "") return { ...base };
+  const env: NodeJS.ProcessEnv = { ...base };
+  env.HTTP_PROXY = proxy;
+  env.HTTPS_PROXY = proxy;
+  env.ALL_PROXY = proxy;
+  env.http_proxy = proxy;
+  env.https_proxy = proxy;
+  env.all_proxy = proxy;
+  if (noProxy !== "") {
+    env.NO_PROXY = noProxy;
+    env.no_proxy = noProxy;
+  }
+  return env;
+}
+
 function installExitHook(): void {
   if (exitHookInstalled) return;
   exitHookInstalled = true;
@@ -159,7 +191,7 @@ export class AgyWorker {
     const child = spawn(this.config.AGY_BIN_PATH, args, {
       cwd: this.config.SANDBOX_CWD,
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env },
+      env: buildChildEnv(process.env, this.config.AGY_HTTP_PROXY, this.config.AGY_NO_PROXY),
       detached: process.platform !== "win32",
     });
     this.child = child;

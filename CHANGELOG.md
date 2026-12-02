@@ -4,7 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.1.0] - 2026-12-02
+## [4.0.8] - 2026-12-02
+
+### Added
+- **Optional HTTP Proxy:** `AGY_HTTP_PROXY` / `AGY_NO_PROXY`. When set, only the spawned `agy` subprocess receives `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (plus lowercase variants) and `NO_PROXY`, so every upstream call made by `agy acp` traverses the proxy while the gateway's own fetches stay direct. Empty value (default) is byte-identical to previous behaviour.
+
+## [4.0.7] - 2026-12-02
 
 ### Added
 - **Session Resume:** New `session_resume` route (Route 3) — when a warm hash misses but a committed session's history is a strict per-message prefix of the request, resumes the ACP session (`session/resume`) and sends only trailing messages. Eliminates full-history replay on history edits and cross-process continuity. Verified against `agy` 1.5.21: 6-turn/59.7k-char history cold replay `42,246` full-price tokens → resume `~2.3k` full + `~42–44k` provider-cached.

@@ -95,6 +95,8 @@ node --env-file=.env dist/index.js
 | `GATEWAY_API_KEY` | `""` (disabled) | Optional ingress key (`Authorization: Bearer` or `x-api-key`) |
 | `AGY_BIN_PATH` | `agy` | `agy` binary name or absolute path (resolved via `PATH`) |
 | `AGY_BIN_ARGS` | `acp` | Space-separated args passed to `agy` |
+| `AGY_HTTP_PROXY` | `""` (disabled) | Route **only** the `agy` subprocess through this HTTP proxy (`http(s)` URL). The gateway's own calls are never proxied |
+| `AGY_NO_PROXY` | `127.0.0.1,localhost` | Proxy bypass list for `agy`; loopback must stay direct or the MCP bridge breaks |
 | `ACP_CLIENT_NAME` | `zed` | ACP `clientInfo.name` fingerprint |
 | `ACP_CLIENT_TITLE` | `Zed` | ACP `clientInfo.title` fingerprint |
 | `ACP_CLIENT_VERSION` | `1.30.2+stable.398.610ea4b8de1c6e887f03563f067278002f41256e` | ACP `clientInfo.version` fingerprint |
