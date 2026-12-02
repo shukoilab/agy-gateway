@@ -181,9 +181,6 @@ importers:
       gpt-tokenizer:
         specifier: ^4.1.2
         version: 4.1.2
-      hono:
-        specifier: ^4.13.16
-        version: 4.13.23
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -768,10 +765,6 @@ packages:
 
   gpt-tokenizer@4.1.2:
     resolution: {integrity: sha512-5GwcLcZd6IqCdrGTTPcoKqbJk8cCWHHsoTHR/uQGZKT29CFcnJEg69qisGbKesQpzxRq9yQO4lBgsaZ8SawcGQ==}
-
-  hono@4.13.23:
-    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
-    engines: {node: '>=16.9.0'}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -1411,8 +1404,6 @@ snapshots:
     optional: true
 
   gpt-tokenizer@4.1.2: {}
-
-  hono@4.13.23: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

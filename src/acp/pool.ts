@@ -28,6 +28,7 @@ export class WorkerPool {
   private readonly bridge: ReverseMcpBridge;
 
   private readonly standby: AgyWorker[] = [];
+  private readonly initializingStandby = new Set<Promise<void>>();
   private readonly allWorkers = new Map<string, AgyWorker>();
   private readonly activeByHash = new Map<string, AgyWorker>();
   private reaperTimer: NodeJS.Timeout | null = null;
@@ -171,29 +172,41 @@ export class WorkerPool {
   private replenishStandby(): void {
     if (this.shuttingDown) return;
     while (
-      this.standby.length < this.config.STANDBY_POOL_SIZE &&
+      this.standby.length + this.initializingStandby.size < this.config.STANDBY_POOL_SIZE &&
       this.allWorkers.size < this.config.MAX_TOTAL_WORKERS
     ) {
       const worker = new AgyWorker(this.config, this.logger, this.modelRegistry);
       this.allWorkers.set(worker.id, worker);
-      this.standby.push(worker);
       const shouldProbe = !this.modelsProbed;
       if (shouldProbe) {
         this.modelsProbed = true;
       }
-      void worker
+      const initPromise = worker
         .initialize()
         .then(async () => {
-          if (shouldProbe && worker.state === "STANDBY" && !this.shuttingDown) {
+          if (this.shuttingDown || worker.state !== "STANDBY") {
+            if (shouldProbe) this.modelsProbed = false;
+            await this.destroyWorker(worker);
+            return;
+          }
+          if (shouldProbe) {
             await worker.probeConfigOptions();
+          }
+          if (!this.shuttingDown && worker.state === "STANDBY") {
+            this.standby.push(worker);
+          } else {
+            await this.destroyWorker(worker);
           }
         })
         .catch((err) => {
+          if (shouldProbe) this.modelsProbed = false;
           this.logger.warn({ err, workerId: worker.id }, "Standby worker initialization failed");
-          const idx = this.standby.indexOf(worker);
-          if (idx !== -1) this.standby.splice(idx, 1);
           void this.destroyWorker(worker);
+        })
+        .finally(() => {
+          this.initializingStandby.delete(initPromise);
         });
+      this.initializingStandby.add(initPromise);
     }
   }
 
@@ -205,6 +218,10 @@ export class WorkerPool {
       }
     }
     if (!oldest) return false;
+    if (oldest.committedHash) {
+      this.activeByHash.delete(oldest.committedHash);
+    }
+    oldest.state = "DESTROYING";
     await this.destroyWorker(oldest);
     return true;
   }
@@ -214,6 +231,10 @@ export class WorkerPool {
     const expired: AgyWorker[] = [];
     for (const w of this.activeByHash.values()) {
       if (w.state === "IDLE" && now - w.lastUsedAt > this.config.WARM_SESSION_TTL_MS) {
+        if (w.committedHash) {
+          this.activeByHash.delete(w.committedHash);
+        }
+        w.state = "DESTROYING";
         expired.push(w);
       }
     }
@@ -228,6 +249,7 @@ export class WorkerPool {
       clearInterval(this.reaperTimer);
       this.reaperTimer = null;
     }
+    await Promise.allSettled([...this.initializingStandby]);
     const workers = Array.from(this.allWorkers.values());
     await Promise.allSettled(workers.map((w) => this.destroyWorker(w)));
   }

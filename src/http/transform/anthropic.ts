@@ -183,10 +183,11 @@ export function mapOpenAIFinishToAnthropicStopReason(
  * @purpose Map OpenAIUsage to AnthropicUsage.
  */
 export function mapOpenAIUsageToAnthropic(usage: OpenAIUsage): AnthropicUsage {
+  const cachedTokens = usage.prompt_tokens_details.cached_tokens;
   return {
-    input_tokens: usage.prompt_tokens,
+    input_tokens: Math.max(0, usage.prompt_tokens - cachedTokens),
     output_tokens: usage.completion_tokens,
     cache_creation_input_tokens: 0,
-    cache_read_input_tokens: usage.prompt_tokens_details.cached_tokens,
+    cache_read_input_tokens: cachedTokens,
   };
 }

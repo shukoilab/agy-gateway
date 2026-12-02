@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Logger } from "pino";
 import type { ModelRegistry } from "../acp/models.js";
@@ -8,6 +7,7 @@ import { RequestValidationError } from "../canonical/normalize.js";
 import type { GatewayConfig } from "../config.js";
 import type { ReverseMcpBridge } from "../mcp/bridge.js";
 import type { LoopbackMcpServer } from "../mcp/server.js";
+import { constantTimeEquals } from "../utils/crypto.js";
 import { SsrfBlockedError } from "../utils/ssrf.js";
 import { handleAnthropicMessages } from "./routes/anthropic.js";
 import { handleChatCompletions } from "./routes/completions.js";
@@ -34,15 +34,6 @@ export interface HttpServerDeps {
   modelRegistry: ModelRegistry;
 }
 
-function constantTimeEquals(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) {
-    return false;
-  }
-  return timingSafeEqual(bufA, bufB);
-}
-
 function sendOpenAIError(
   res: ServerResponse,
   statusCode: number,
@@ -52,7 +43,11 @@ function sendOpenAIError(
   param: string | null = null,
 ): void {
   if (res.headersSent || res.writableEnded || res.destroyed) return;
-  res.writeHead(statusCode, { "Content-Type": "application/json" });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (statusCode === 413) {
+    headers.Connection = "close";
+  }
+  res.writeHead(statusCode, headers);
   res.end(
     JSON.stringify({
       error: {
@@ -65,11 +60,37 @@ function sendOpenAIError(
   );
 }
 
-function readBody(req: IncomingMessage): Promise<unknown> {
+function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    let totalBytes = 0;
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        req.pause();
+        fail(
+          new RequestValidationError(
+            `Request body exceeds ${maxBytes} bytes limit`,
+            413,
+            "payload_too_large",
+          ),
+        );
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString("utf8");
         resolve(raw ? JSON.parse(raw) : {});
@@ -77,7 +98,10 @@ function readBody(req: IncomingMessage): Promise<unknown> {
         reject(new RequestValidationError("Invalid JSON request body", 400, "invalid_request"));
       }
     });
-    req.on("error", reject);
+    req.on("aborted", () => {
+      fail(new RequestValidationError("Request aborted by client", 400, "invalid_request"));
+    });
+    req.on("error", fail);
   });
 }
 
@@ -172,9 +196,19 @@ export class GatewayHttpServer {
     if (method === "GET" && urlPath.startsWith("/v1/models/")) {
       const modelId = decodeURIComponent(urlPath.slice("/v1/models/".length));
       if (anthropicVersion !== undefined) {
-        handleGetAnthropicModel(res, this.deps.modelRegistry, modelId);
+        handleGetAnthropicModel(
+          res,
+          this.deps.modelRegistry,
+          modelId,
+          this.deps.config.ANTHROPIC_MODEL_ALIASES,
+        );
       } else {
-        handleGetModel(res, this.deps.modelRegistry, modelId);
+        handleGetModel(
+          res,
+          this.deps.modelRegistry,
+          modelId,
+          this.deps.config.ANTHROPIC_MODEL_ALIASES,
+        );
       }
       return;
     }
@@ -189,7 +223,7 @@ export class GatewayHttpServer {
       res.on("close", onClose);
 
       try {
-        const body = await readBody(req);
+        const body = await readBody(req, this.deps.config.MAX_REQUEST_BODY_BYTES);
         if (urlPath === "/v1/messages") {
           await handleAnthropicMessages(body, res, controller.signal, this.deps);
         } else {

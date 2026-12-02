@@ -9,7 +9,7 @@ import {
   buildFramedSystemPrompt,
   buildUserContentBlocks,
 } from "../../canonical/flatten.js";
-import { computePrefixHash } from "../../canonical/hash.js";
+import { canonicalizeArguments, computePrefixHash } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
 import type { GatewayConfig } from "../../config.js";
 import type { ReverseMcpBridge } from "../../mcp/bridge.js";
@@ -214,6 +214,12 @@ export async function handleChatCompletions(
           accumulatedContent += flushed.emitText;
           sse?.writeContent(flushed.emitText);
         }
+        if (flushed.triggered === "stop" || flushed.triggered === "length") {
+          dirty = true;
+          void activeWorker.cancel();
+          resolveTurn({ finishReason: flushed.triggered });
+          return;
+        }
         suspendedOnTool = true;
         activeWorker.state = "SUSPENDED_ON_TOOL";
         activeWorker.expectedToolCallIds = calls.map((c) => c.id);
@@ -358,12 +364,15 @@ export async function handleChatCompletions(
         toolCalls: (turnResult.toolCalls ?? []).map((tc) => ({
           id: tc.id,
           name: tc.function.name,
-          arguments: tc.function.arguments,
+          arguments: canonicalizeArguments(tc.function.arguments),
         })),
       };
       const committedHash = computePrefixHash(icr.configHash, [...icr.messages, assistantMsg]);
 
-      if (activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD) {
+      if (
+        activeWorker.contextSize > 0 &&
+        activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD
+      ) {
         activeWorker.state = "COMPACTING";
         void activeWorker.compact().then((ok) => {
           if (ok) {

@@ -55,7 +55,7 @@ export function canonicalizeArguments(rawArgs: string): string {
     const parsed: unknown = JSON.parse(rawArgs);
     return canonicalJsonStringify(parsed);
   } catch {
-    return rawArgs;
+    return rawArgs.trim();
   }
 }
 

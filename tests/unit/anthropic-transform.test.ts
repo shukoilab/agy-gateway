@@ -80,7 +80,7 @@ describe("Anthropic <-> OpenAI Transform", () => {
       completion_tokens_details: { reasoning_tokens: 10, audio_tokens: 0 },
     });
     expect(usage).toEqual({
-      input_tokens: 1500,
+      input_tokens: 500,
       output_tokens: 45,
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: 1000,

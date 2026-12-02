@@ -1,0 +1,292 @@
+import type { ServerResponse } from "node:http";
+import type { Logger } from "pino";
+import { describe, expect, it, vi } from "vitest";
+import { ModelRegistry } from "../../src/acp/models.js";
+import { AgyWorker } from "../../src/acp/worker.js";
+import { canonicalizeArguments } from "../../src/canonical/hash.js";
+import { loadConfig } from "../../src/config.js";
+import {
+  handleGetAnthropicModel,
+  handleGetModel,
+  handleListAnthropicModels,
+  handleListModels,
+} from "../../src/http/routes/models.js";
+import { mapOpenAIUsageToAnthropic } from "../../src/http/transform/anthropic.js";
+import { constantTimeEquals } from "../../src/utils/crypto.js";
+
+function createMockRes() {
+  let statusCode = 0;
+  let body = "";
+  const res = {
+    writeHead(code: number) {
+      statusCode = code;
+      return res;
+    },
+    end(chunk?: string) {
+      body = chunk ?? "";
+    },
+  } as unknown as ServerResponse;
+  return {
+    res,
+    getStatus: () => statusCode,
+    getJson: () => JSON.parse(body) as Record<string, unknown>,
+  };
+}
+
+function createSilentLogger(): Logger {
+  const logger = {
+    warn: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+    child: () => logger,
+  } as unknown as Logger;
+  return logger;
+}
+
+const COMPACT_MOCK_ACP_SCRIPT = `
+const { createInterface } = require("node:readline");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\\n");
+  } else if (msg.method === "session/new") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "s-compact",
+        configOptions: [
+          { id: "model", name: "Model", type: "select", currentValue: "gemini-4-hydrogen", options: [{ value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" }] },
+          { id: "thought_level", name: "Thinking Level", type: "select", currentValue: "medium", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }] }
+        ]
+      }
+    }) + "\\n");
+  } else if (msg.method === "session/set_config_option" || msg.method === "session/set_mode" || msg.method === "session/close") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+  } else if (msg.method === "session/prompt") {
+    const text = msg.params?.prompt?.[0]?.text;
+    if (text === "/compact") {
+      // Emit message chunk (must be suppressed), usage_update (must be applied), and config_option_update (must be applied)
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s-compact", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SUPPRESSED" } } }
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s-compact", update: { sessionUpdate: "usage_update", used: 1200, size: 1048576 } }
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-compact",
+          update: {
+            sessionUpdate: "config_option_update",
+            configOptions: [
+              { id: "model", name: "Model", type: "select", currentValue: "gemini-4-hydrogen", options: [{ value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" }] },
+              { id: "thought_level", name: "Thinking Level", type: "select", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "medium", name: "Medium" }, { value: "high", name: "High" }] }
+            ]
+          }
+        }
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`;
+
+describe("ModelRegistry & /v1/models schema completeness", () => {
+  it("exposes OpenAI x_agy metadata and Anthropic ModelInfo capabilities/max_input_tokens with alias resolution", () => {
+    const registry = new ModelRegistry();
+    registry.updateFromConfigOptions([
+      {
+        id: "thought_level",
+        options: [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "xhigh" }],
+      },
+      {
+        id: "model",
+        currentValue: "gemini-4-hydrogen",
+        options: [{ value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" }],
+      },
+    ]);
+
+    // Before usage_update, context_window / max_input_tokens are omitted (not fabricated)
+    const listBefore = createMockRes();
+    handleListModels(listBefore.res, registry);
+    expect(listBefore.getStatus()).toBe(200);
+    const dataBefore = (listBefore.getJson().data as Array<Record<string, unknown>>)[0];
+    expect(dataBefore.x_agy).toEqual({
+      thought_levels: ["low", "medium", "high", "xhigh"],
+    });
+    expect(dataBefore.context_window).toBeUndefined();
+
+    // After usage_update.size is observed, context_window (x_agy) and max_input_tokens (Anthropic) are populated
+    registry.updateContextWindow("gemini-4-hydrogen", 1_048_576);
+
+    const getOpenAI = createMockRes();
+    handleGetModel(getOpenAI.res, registry, "claude-sonnet-4-6", {
+      "claude-sonnet-4-6": "gemini-4-hydrogen",
+    });
+    expect(getOpenAI.getStatus()).toBe(200);
+    expect(getOpenAI.getJson()).toEqual({
+      id: "gemini-4-hydrogen",
+      object: "model",
+      created: 1700000000,
+      owned_by: "antigravity",
+      x_agy: {
+        thought_levels: ["low", "medium", "high", "xhigh"],
+        context_window: 1_048_576,
+      },
+    });
+
+    const listAnthropic = createMockRes();
+    handleListAnthropicModels(listAnthropic.res, registry);
+    expect(listAnthropic.getStatus()).toBe(200);
+    const anthModel = (listAnthropic.getJson().data as Array<Record<string, unknown>>)[0];
+    expect(anthModel).toEqual({
+      type: "model",
+      id: "gemini-4-hydrogen",
+      display_name: "Gemini 4 Hydrogen",
+      created_at: "2026-01-01T00:00:00Z",
+      max_input_tokens: 1_048_576,
+      capabilities: {
+        effort: {
+          supported: true,
+          low: { supported: true },
+          medium: { supported: true },
+          high: { supported: true },
+          xhigh: { supported: true },
+        },
+      },
+    });
+
+    const getAnthropic = createMockRes();
+    handleGetAnthropicModel(getAnthropic.res, registry, "claude-sonnet-4-6", {
+      "claude-sonnet-4-6": "gemini-4-hydrogen",
+    });
+    expect(getAnthropic.getStatus()).toBe(200);
+    expect(getAnthropic.getJson().id).toBe("gemini-4-hydrogen");
+  });
+});
+
+describe("AgyWorker compaction & suppressUpdates", () => {
+  it("delivers usage_update and config_option_update during compact() while suppressing message chunks and restoring IDLE", async () => {
+    process.env.COMPACT_MOCK_ACP_CODE = COMPACT_MOCK_ACP_SCRIPT;
+    const config = loadConfig({
+      ...process.env,
+      AGY_BIN_PATH: process.execPath,
+      AGY_BIN_ARGS: "-e eval(process.env.COMPACT_MOCK_ACP_CODE)",
+      SANDBOX_CWD: process.cwd(),
+    });
+    const registry = new ModelRegistry();
+    const worker = new AgyWorker(config, createSilentLogger(), registry);
+
+    try {
+      await worker.initialize();
+      await worker.createSession({
+        mcpUrl: null,
+        systemPrompt: "sys",
+        model: "gemini-4-hydrogen",
+        thoughtLevel: "medium",
+      });
+      worker.contextUsed = 900_000;
+
+      const onMessageChunk = vi.fn();
+      const onUsageUpdate = vi.fn();
+      worker.setActiveSink({
+        onThoughtChunk: vi.fn(),
+        onMessageChunk,
+        onUsageUpdate,
+      });
+
+      const ok = await worker.compact();
+      expect(ok).toBe(true);
+      expect(worker.state).toBe("IDLE");
+      expect(worker.contextUsed).toBe(1200);
+      expect(worker.contextSize).toBe(1_048_576);
+      expect(onMessageChunk).not.toHaveBeenCalled();
+      expect(onUsageUpdate).not.toHaveBeenCalled();
+      expect(registry.getModel("gemini-4-hydrogen")?.allowedThoughtLevels).toEqual([
+        "low",
+        "medium",
+        "high",
+      ]);
+      expect(registry.getModel("gemini-4-hydrogen")?.contextWindow).toBe(1_048_576);
+    } finally {
+      await worker.destroy();
+    }
+  });
+
+  it("rejects concurrent sendPrompt() calls instead of overwriting activePromptPromise", async () => {
+    process.env.COMPACT_MOCK_ACP_CODE = COMPACT_MOCK_ACP_SCRIPT;
+    const config = loadConfig({
+      ...process.env,
+      AGY_BIN_PATH: process.execPath,
+      AGY_BIN_ARGS: "-e eval(process.env.COMPACT_MOCK_ACP_CODE)",
+      SANDBOX_CWD: process.cwd(),
+      PROMPT_TIMEOUT_MS: "5000",
+    });
+    const worker = new AgyWorker(config, createSilentLogger(), new ModelRegistry());
+
+    try {
+      await worker.initialize();
+      await worker.createSession({
+        mcpUrl: null,
+        systemPrompt: "sys",
+        model: "gemini-4-hydrogen",
+        thoughtLevel: "medium",
+      });
+      const first = worker.sendPrompt([{ type: "text", text: "hang" }], 5000).catch((e) => e);
+      await expect(worker.sendPrompt([{ type: "text", text: "second" }], 5000)).rejects.toThrow(
+        "Worker already has an active prompt",
+      );
+      await worker.destroy();
+      await first;
+    } finally {
+      await worker.destroy();
+    }
+  });
+});
+
+describe("Anthropic usage mapping, canonicalizeArguments, and constantTimeEquals", () => {
+  it("subtracts cached_tokens from prompt_tokens and clamps at 0", () => {
+    expect(
+      mapOpenAIUsageToAnthropic({
+        prompt_tokens: 22927,
+        completion_tokens: 979,
+        total_tokens: 23906,
+        prompt_tokens_details: { cached_tokens: 20597 },
+        completion_tokens_details: { reasoning_tokens: 0 },
+      }),
+    ).toEqual({
+      input_tokens: 2330,
+      output_tokens: 979,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 20597,
+    });
+
+    // Clamps negative input_tokens to 0 if upstream reports inconsistent numbers
+    expect(
+      mapOpenAIUsageToAnthropic({
+        prompt_tokens: 100,
+        completion_tokens: 10,
+        total_tokens: 110,
+        prompt_tokens_details: { cached_tokens: 500 },
+        completion_tokens_details: { reasoning_tokens: 0 },
+      }).input_tokens,
+    ).toBe(0);
+  });
+
+  it("trims non-JSON arguments in canonicalizeArguments and verifies constantTimeEquals", () => {
+    expect(canonicalizeArguments('{"b":2,"a":1}')).toBe('{"a":1,"b":2}');
+    expect(canonicalizeArguments("  not-json  ")).toBe("not-json");
+    expect(constantTimeEquals("secret-abc", "secret-abc")).toBe(true);
+    expect(constantTimeEquals("secret-abc", "secret")).toBe(false);
+    expect(constantTimeEquals("secret-abc", "secret-xyz")).toBe(false);
+  });
+});

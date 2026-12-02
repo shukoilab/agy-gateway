@@ -14,6 +14,7 @@ describe("Gateway HTTP Surface & Security Integration", () => {
     PORT: "18787",
     GATEWAY_API_KEY: "test-secret-key",
     STANDBY_POOL_SIZE: "0",
+    MAX_REQUEST_BODY_BYTES: "2048",
     LOG_LEVEL: "silent",
   });
   const logger = createLogger("silent");
@@ -111,5 +112,22 @@ describe("Gateway HTTP Surface & Security Integration", () => {
     expect(res.status).toBe(404);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("model_not_found");
+  });
+
+  it("rejects oversized request body exceeding MAX_REQUEST_BODY_BYTES with 413 payload_too_large", async () => {
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-secret-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "gemini-3.8-flash",
+        messages: [{ role: "user", content: "x".repeat(4096) }],
+      }),
+    });
+    expect(res.status).toBe(413);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("payload_too_large");
   });
 });

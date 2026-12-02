@@ -92,6 +92,7 @@ export class AgyWorker {
   private ctx: acp.ClientContext | null = null;
   private activeSink: TurnEventSink | null = null;
   private suppressUpdates = false;
+  private currentModelId: string | null = null;
   private destroyPromise: Promise<void> | null = null;
 
   constructor(config: GatewayConfig, logger: Logger, modelRegistry: ModelRegistry) {
@@ -119,6 +120,7 @@ export class AgyWorker {
       cwd: this.config.SANDBOX_CWD,
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env },
+      detached: process.platform !== "win32",
     });
     this.child = child;
 
@@ -131,6 +133,7 @@ export class AgyWorker {
 
     child.on("exit", (code, signal) => {
       this.logger.debug({ code, signal }, "agy process exited");
+      this.activeSink = null;
       if (this.state !== "DESTROYING" && this.state !== "TERMINATED") {
         this.state = "TERMINATED";
       }
@@ -146,7 +149,6 @@ export class AgyWorker {
         return evaluatePermissionRequest(reqCtx.params);
       })
       .onNotification(acp.methods.client.session.update, (notifCtx) => {
-        if (this.suppressUpdates) return;
         this.handleSessionUpdate(notifCtx.params as unknown as Record<string, unknown>);
       });
 
@@ -196,8 +198,22 @@ export class AgyWorker {
         .catch((err) => {
           if (this.state === "NONE") {
             reject(err);
+          } else if (this.state === "DESTROYING" || this.state === "TERMINATED") {
+            this.logger.debug(
+              { state: this.state, reason: "expected_teardown" },
+              "ACP connection closed",
+            );
           } else {
-            this.logger.warn({ err }, "ACP connection closed");
+            this.logger.warn(
+              {
+                err,
+                state: this.state,
+                inFlight: this.activePromptPromise !== null,
+              },
+              "Unexpected ACP connection closed",
+            );
+            this.state = "TERMINATED";
+            this.activeSink = null;
           }
         });
     });
@@ -208,6 +224,26 @@ export class AgyWorker {
     if (!update) return;
 
     const kind = update.sessionUpdate;
+    if (kind === "usage_update") {
+      const used = typeof update.used === "number" ? update.used : this.contextUsed;
+      const size =
+        typeof update.size === "number" && update.size > 0 ? update.size : this.contextSize;
+      this.contextUsed = used;
+      this.contextSize = size;
+      if (this.currentModelId) {
+        this.modelRegistry.updateContextWindow(this.currentModelId, size);
+      }
+      if (!this.suppressUpdates) {
+        this.activeSink?.onUsageUpdate?.(used, size);
+      }
+      return;
+    }
+    if (kind === "config_option_update") {
+      this.modelRegistry.updateFromConfigOptions(update.configOptions);
+      return;
+    }
+    if (this.suppressUpdates) return;
+
     if (kind === "agent_thought_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
       if (content?.type === "text" && typeof content.text === "string") {
@@ -218,15 +254,6 @@ export class AgyWorker {
       if (content?.type === "text" && typeof content.text === "string") {
         this.activeSink?.onMessageChunk(content.text);
       }
-    } else if (kind === "usage_update") {
-      const used = typeof update.used === "number" ? update.used : this.contextUsed;
-      const size =
-        typeof update.size === "number" && update.size > 0 ? update.size : this.contextSize;
-      this.contextUsed = used;
-      this.contextSize = size;
-      this.activeSink?.onUsageUpdate?.(used, size);
-    } else if (kind === "config_option_update") {
-      this.modelRegistry.updateFromConfigOptions(update.configOptions);
     }
   }
 
@@ -279,6 +306,7 @@ export class AgyWorker {
     };
 
     this.sessionId = sessionRes.sessionId;
+    this.currentModelId = options.model;
     this.modelRegistry.updateFromConfigOptions(sessionRes.configOptions);
 
     try {
@@ -314,6 +342,9 @@ export class AgyWorker {
   ): Promise<PromptOutcome> {
     if (!this.ctx || !this.sessionId) {
       return Promise.reject(new Error("Worker has no active session"));
+    }
+    if (this.activePromptPromise !== null) {
+      return Promise.reject(new Error("Worker already has an active prompt"));
     }
     this.lastUsedAt = Date.now();
     const ctx = this.ctx;
@@ -372,11 +403,14 @@ export class AgyWorker {
    * @purpose Run background `/compact` when context ratio exceeds COMPACTION_THRESHOLD.
    */
   public async compact(): Promise<boolean> {
-    if (!this.ctx || !this.sessionId) return false;
+    if (!this.ctx || !this.sessionId || this.activePromptPromise !== null) return false;
     this.state = "COMPACTING";
     this.suppressUpdates = true;
     try {
       await this.sendPrompt([{ type: "text", text: "/compact" }], this.config.COMPACT_TIMEOUT_MS);
+      if (this.state === "COMPACTING") {
+        this.state = "IDLE";
+      }
       return true;
     } catch (err) {
       this.logger.warn({ err }, "Background compaction failed");
@@ -386,8 +420,24 @@ export class AgyWorker {
     }
   }
 
+  private signalProcessGroup(child: ChildProcessWithoutNullStreams, sig: NodeJS.Signals): void {
+    if (process.platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
+      try {
+        process.kill(-child.pid, sig);
+        return;
+      } catch {
+        // Fallback to direct child signal if process group already exited
+      }
+    }
+    try {
+      child.kill(sig);
+    } catch {
+      // Ignore already-exited child
+    }
+  }
+
   /**
-   * @purpose Deterministically close session and terminate child process (SIGTERM -> 2s -> SIGKILL).
+   * @purpose Deterministically close session and terminate child process group (SIGTERM -> grace -> SIGKILL).
    */
   public async destroy(): Promise<void> {
     if (this.destroyPromise) return this.destroyPromise;
@@ -399,7 +449,7 @@ export class AgyWorker {
         try {
           await Promise.race([
             this.ctx.request(acp.methods.agent.session.close, { sessionId: this.sessionId }),
-            new Promise((r) => setTimeout(r, 1000)),
+            new Promise((r) => setTimeout(r, this.config.SESSION_CLOSE_TIMEOUT_MS)),
           ]);
         } catch {
           // Ignore close errors during teardown
@@ -414,14 +464,14 @@ export class AgyWorker {
           // Ignore stdin close errors
         }
         if (child.exitCode === null && !child.killed) {
-          child.kill("SIGTERM");
+          this.signalProcessGroup(child, "SIGTERM");
           await new Promise<void>((resolve) => {
             const killTimer = setTimeout(() => {
               if (child.exitCode === null) {
-                child.kill("SIGKILL");
+                this.signalProcessGroup(child, "SIGKILL");
               }
               resolve();
-            }, 2000);
+            }, this.config.WORKER_SIGKILL_GRACE_MS);
             child.once("exit", () => {
               clearTimeout(killTimer);
               resolve();

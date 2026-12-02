@@ -203,6 +203,37 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(d2.usage.prompt_tokens).toBe(15200);
     expect(d2.usage.prompt_tokens_details.cached_tokens).toBe(15000);
     expect(d2.usage.completion_tokens).toBe(50);
+
+    // Follow-up user turn after tool_resume hits Route 2 (warm_hit) on the exact same worker,
+    // even if the client re-serializes assistant tool_calls arguments with extra whitespace.
+    const r3 = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-4-hydrogen",
+        tools,
+        messages: [
+          { role: "user", content: "CALL_TOOL" },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: tc.id,
+                type: "function",
+                function: { name: tc.function.name, arguments: '{ "city" : "Jakarta" }' },
+              },
+            ],
+          },
+          { role: "tool", tool_call_id: tc.id, content: '{"tempC":30}' },
+          { role: "assistant", content: d2.choices[0].message.content },
+          { role: "user", content: "Thanks!" },
+        ],
+      }),
+    });
+    expect(r3.status).toBe(200);
+    expect(r3.headers.get("x-agy-route")).toBe("warm_hit");
+    expect(r3.headers.get("x-agy-worker-id")).toBe(workerId);
     expect(d2.usage.completion_tokens_details.reasoning_tokens).toBe(10);
     expect(d2.usage.total_tokens).toBe(15250);
   });

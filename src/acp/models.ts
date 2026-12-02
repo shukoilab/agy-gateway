@@ -11,6 +11,7 @@ export interface ModelDescriptor {
   name: string;
   description?: string;
   allowedThoughtLevels: ThoughtLevel[];
+  contextWindow?: number;
 }
 
 export interface RawConfigOption {
@@ -57,6 +58,7 @@ export class ModelRegistry {
           name: opt.name ?? id,
           description: opt.description,
           allowedThoughtLevels: existing?.allowedThoughtLevels ?? thoughtLevels,
+          contextWindow: existing?.contextWindow,
         });
       }
       if (typeof modelOpt.currentValue === "string") {
@@ -78,6 +80,19 @@ export class ModelRegistry {
 
   public listModels(): ModelDescriptor[] {
     return Array.from(this.models.values());
+  }
+
+  /**
+   * @purpose Record observed context window size from ACP `usage_update.size` for a model.
+   * @param modelId Target model ID.
+   * @param contextSize Observed context window size in tokens.
+   */
+  public updateContextWindow(modelId: string, contextSize: number): void {
+    if (!Number.isFinite(contextSize) || contextSize <= 0) return;
+    const descriptor = this.models.get(modelId);
+    if (descriptor) {
+      descriptor.contextWindow = contextSize;
+    }
   }
 
   /**

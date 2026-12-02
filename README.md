@@ -93,13 +93,16 @@ node --env-file=.env dist/index.js
 | `SANDBOX_CWD` | `/tmp/agy-gateway-sandbox` | Sandbox `cwd` for `agy` sessions (created read-only) |
 | `STANDBY_POOL_SIZE` | `2` | Pre-initialized Tier-1 standby workers |
 | `MAX_TOTAL_WORKERS` | `12` | Hard cap on concurrent `agy` processes |
-| `WARM_SESSION_TTL_MS` | `300000` | Idle TTL for Tier-2 workers |
-| `SUSPENDED_TOOL_TIMEOUT_MS` | `120000` | Max wait for a worker in `SUSPENDED_ON_TOOL` |
+| `WARM_SESSION_TTL_MS` | `900000` | Idle TTL in ms for Tier-2 workers (15m) |
+| `SESSION_CLOSE_TIMEOUT_MS` | `1000` | Graceful ACP `session/close` timeout in ms during teardown |
+| `WORKER_SIGKILL_GRACE_MS` | `2000` | Grace period in ms between `SIGTERM` and `SIGKILL` |
+| `SUSPENDED_TOOL_TIMEOUT_MS` | `300000` | Max wait in ms for a worker in `SUSPENDED_ON_TOOL` (5m) |
 | `TOOL_BATCH_WINDOW_MS` | `25` | Micro-batch window for parallel MCP tool calls |
-| `PROMPT_TIMEOUT_MS` | `300000` | Hard timeout per `session/prompt` turn |
-| `COMPACT_TIMEOUT_MS` | `30000` | Timeout for background `/compact` |
+| `PROMPT_TIMEOUT_MS` | `600000` | Hard timeout in ms per `session/prompt` turn (10m) |
+| `COMPACT_TIMEOUT_MS` | `60000` | Timeout in ms for background `/compact` |
 | `COMPACTION_THRESHOLD` | `0.85` | Context ratio (`used/size`) triggering `/compact` |
-| `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload size |
+| `MAX_REQUEST_BODY_BYTES` | `52428800` | Max HTTP JSON request body size in bytes (50 MiB) |
+| `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload size in bytes (10 MiB) |
 | `IMAGE_FETCH_TIMEOUT_MS` | `10000` | Remote image fetch timeout |
 | `ALLOW_PRIVATE_IMAGE_URLS` | `false` | Allow private/loopback image URLs (SSRF guard toggle) |
 | `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` response headers (`X-Agy-Ignored-Params` is always emitted when applicable) |

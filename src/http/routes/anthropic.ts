@@ -6,7 +6,7 @@ import {
   buildFramedSystemPrompt,
   buildUserContentBlocks,
 } from "../../canonical/flatten.js";
-import { computePrefixHash } from "../../canonical/hash.js";
+import { canonicalizeArguments, computePrefixHash } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
 import { anthropicMessageRequestSchema } from "../../types/anthropic.js";
 import type { CanonicalMessage, RouteType } from "../../types/canonical.js";
@@ -194,6 +194,16 @@ export async function handleAnthropicMessages(
           accumulatedContent += flushed.emitText;
           sse?.writeText(flushed.emitText);
         }
+        if (flushed.triggered === "stop" || flushed.triggered === "length") {
+          if (flushed.matchedStopSequence != null) {
+            hadStopSequence = true;
+            matchedStopSequence = flushed.matchedStopSequence;
+          }
+          dirty = true;
+          void activeWorker.cancel();
+          resolveTurn({ finishReason: flushed.triggered });
+          return;
+        }
         suspendedOnTool = true;
         activeWorker.state = "SUSPENDED_ON_TOOL";
         activeWorker.expectedToolCallIds = calls.map((c) => c.id);
@@ -350,12 +360,15 @@ export async function handleAnthropicMessages(
         toolCalls: (turnResult.toolCalls ?? []).map((tc) => ({
           id: tc.id,
           name: tc.function.name,
-          arguments: tc.function.arguments,
+          arguments: canonicalizeArguments(tc.function.arguments),
         })),
       };
       const committedHash = computePrefixHash(icr.configHash, [...icr.messages, assistantMsg]);
 
-      if (activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD) {
+      if (
+        activeWorker.contextSize > 0 &&
+        activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD
+      ) {
         activeWorker.state = "COMPACTING";
         void activeWorker.compact().then((ok) => {
           if (ok) {

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { canonicalJsonStringify } from "../canonical/hash.js";
 import type { OpenAIToolCall, ToolDefinition } from "../types/openai.js";
+import { constantTimeEquals } from "../utils/crypto.js";
 
 /**
  * @purpose Loopback Reverse-MCP Tool Bridge managing tool suspension, micro-batching, `toolSummary` stripping, and Route 1 resumption.
@@ -105,7 +106,7 @@ export class ReverseMcpBridge {
 
   public verifySecret(workerId: string, secret: string): boolean {
     const reg = this.workers.get(workerId);
-    return reg !== undefined && reg.secret === secret;
+    return reg !== undefined && constantTimeEquals(reg.secret, secret);
   }
 
   public listTools(workerId: string): Array<{
