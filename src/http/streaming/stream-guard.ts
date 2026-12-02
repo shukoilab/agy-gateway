@@ -1,9 +1,9 @@
-import { encode } from "gpt-tokenizer";
+import { createIncrementalCounter, type IncrementalTokenCounter } from "gpt-tokenizer";
 
 /**
  * @purpose Sliding-window stop-sequence detector and max_tokens output guard.
- * @rationale ACP `agent_message_chunk` delivers arbitrary token splits; a stop sequence may span across chunks. Holding back `maxStopLen - 1` characters guarantees we never leak a stop sequence to the client.
- * @invariants O(N) in chunk length; never emits text after a stop or max_tokens trigger.
+ * @rationale ACP `agent_message_chunk` delivers arbitrary token splits; a stop sequence may span across chunks. Holding back `maxStopLen - 1` characters guarantees we never leak a stop sequence to the client. Token counting uses one incremental counter per turn instead of re-encoding the whole emitted text per chunk (verified exact, unlike per-chunk summation).
+ * @invariants O(1) amortized token accounting per chunk; never emits text after a stop or max_tokens trigger.
  */
 
 export interface GuardResult {
@@ -17,15 +17,24 @@ export class StreamGuard {
   private readonly maxHoldback: number;
   private readonly maxOutputTokens: number | null;
   private pendingBuffer = "";
-  private emittedText = "";
+  /** Number of characters accepted into `counter` so far (the emitted text length). */
+  private emittedLength = 0;
   private triggered: "stop" | "length" | null = null;
   private matchedStopSequence: string | null = null;
+  /**
+   * Exact incremental token counter over the emitted text (`null` when no limit is configured).
+   * `disallowedSpecial: new Set()` is required: input is model output, and the default policy throws
+   * on `<|...|>` sequences mid-stream (verified against gpt-tokenizer 4.1.2).
+   */
+  private readonly counter: IncrementalTokenCounter | null;
 
   constructor(stopSequences: string[], maxOutputTokens: number | null) {
     this.stopSequences = stopSequences.filter((s) => s.length > 0);
     this.maxHoldback =
       this.stopSequences.length > 0 ? Math.max(...this.stopSequences.map((s) => s.length)) - 1 : 0;
     this.maxOutputTokens = maxOutputTokens;
+    this.counter =
+      maxOutputTokens === null ? null : createIncrementalCounter({ disallowedSpecial: new Set() });
   }
 
   /**
@@ -90,30 +99,31 @@ export class StreamGuard {
   }
 
   private applyTokenLimit(candidate: string, pendingTrigger: "stop" | null): GuardResult {
-    if (this.maxOutputTokens === null || candidate.length === 0) {
-      this.emittedText += candidate;
+    const counter = this.counter;
+    const limit = this.maxOutputTokens;
+    if (counter === null || limit === null || candidate.length === 0) {
       return { emitText: candidate, triggered: pendingTrigger };
     }
 
-    const currentTokens = encode(this.emittedText).length;
-    if (currentTokens >= this.maxOutputTokens) {
+    if (counter.count() >= limit) {
       this.triggered = "length";
       return { emitText: "", triggered: "length" };
     }
 
-    const nextText = this.emittedText + candidate;
-    const nextTokens = encode(nextText);
-    if (nextTokens.length <= this.maxOutputTokens) {
-      this.emittedText = nextText;
+    if (counter.append(candidate) <= limit) {
+      this.emittedLength += candidate.length;
       return { emitText: candidate, triggered: pendingTrigger };
     }
 
-    // Binary search / slice character boundary to fit within maxOutputTokens
+    // Roll the append back, then find the largest character prefix that fits (binary search).
+    counter.applyEdit(this.emittedLength, candidate.length, "");
     let low = 0;
     let high = candidate.length;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (encode(this.emittedText + candidate.slice(0, mid)).length <= this.maxOutputTokens) {
+      const probe = counter.append(candidate.slice(0, mid));
+      counter.applyEdit(this.emittedLength, mid, "");
+      if (probe <= limit) {
         low = mid;
       } else {
         high = mid - 1;
@@ -121,7 +131,8 @@ export class StreamGuard {
     }
 
     const allowed = candidate.slice(0, low);
-    this.emittedText += allowed;
+    counter.append(allowed);
+    this.emittedLength += allowed.length;
     this.triggered = "length";
     return { emitText: allowed, triggered: "length" };
   }

@@ -9,6 +9,7 @@ import type { ReverseMcpBridge } from "../mcp/bridge.js";
 import type { LoopbackMcpServer } from "../mcp/server.js";
 import { constantTimeEquals } from "../utils/crypto.js";
 import { SsrfBlockedError } from "../utils/ssrf.js";
+import type { MetricsRegistry } from "./metrics.js";
 import { handleAnthropicMessages } from "./routes/anthropic.js";
 import { handleChatCompletions } from "./routes/completions.js";
 import { handleHealth } from "./routes/health.js";
@@ -32,6 +33,7 @@ export interface HttpServerDeps {
   bridge: ReverseMcpBridge;
   mcpServer: LoopbackMcpServer;
   modelRegistry: ModelRegistry;
+  metrics: MetricsRegistry;
 }
 
 function sendOpenAIError(
@@ -154,6 +156,28 @@ export class GatewayHttpServer {
 
     if (method === "GET" && urlPath === "/healthz") {
       handleHealth(res, this.deps.pool);
+      return;
+    }
+
+    if (method === "GET" && urlPath === "/metrics") {
+      if (!this.deps.config.EXPOSE_METRICS_ENDPOINT) {
+        sendOpenAIError(
+          res,
+          404,
+          "Unknown route: GET /metrics",
+          "invalid_request_error",
+          "not_found",
+        );
+        return;
+      }
+      const stats = this.deps.pool.getStats();
+      const payload = {
+        ...this.deps.metrics.snapshot(this.deps.pool.getSessionIndex().stats()),
+        workers: stats,
+      };
+      if (res.headersSent || res.writableEnded || res.destroyed) return;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(payload));
       return;
     }
 

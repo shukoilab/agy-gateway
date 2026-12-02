@@ -2,6 +2,7 @@ import { ModelsDevCatalog } from "./acp/catalog.js";
 import { ModelRegistry } from "./acp/models.js";
 import { WorkerPool } from "./acp/pool.js";
 import { loadConfig } from "./config.js";
+import { MetricsRegistry } from "./http/metrics.js";
 import { GatewayHttpServer } from "./http/server.js";
 import { ReverseMcpBridge } from "./mcp/bridge.js";
 import { LoopbackMcpServer } from "./mcp/server.js";
@@ -20,6 +21,7 @@ async function main(): Promise<void> {
   const bridge = new ReverseMcpBridge();
   const mcpServer = new LoopbackMcpServer(bridge, logger);
   const pool = new WorkerPool(config, logger, modelRegistry, bridge);
+  const metrics = new MetricsRegistry();
   const httpServer = new GatewayHttpServer({
     config,
     logger,
@@ -27,6 +29,7 @@ async function main(): Promise<void> {
     bridge,
     mcpServer,
     modelRegistry,
+    metrics,
   });
 
   await mcpServer.start();

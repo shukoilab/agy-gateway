@@ -37,6 +37,30 @@ export interface PromptOutcome {
   usage?: AcpUsagePayload;
 }
 
+/**
+ * Process groups of every live `agy` child, so even a hard exit (uncaught crash, `process.exit` from
+ * the fatal path) reaps descendants. `agy` spawns sandbox/MCP grandchildren; without this they
+ * outlive the gateway as orphans.
+ * @invariants Only a synchronous `SIGKILL` is used: `exit` handlers cannot await. Graceful shutdown
+ *   still runs first and empties this set, so the hook is a no-op on the normal path.
+ */
+const liveProcessGroups = new Set<number>();
+let exitHookInstalled = false;
+
+function installExitHook(): void {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on("exit", () => {
+    for (const pid of liveProcessGroups) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Group already gone.
+      }
+    }
+  });
+}
+
 export class PromptTimeoutError extends Error {
   public readonly statusCode = 504;
   public readonly code = "timeout";
@@ -72,6 +96,20 @@ function mapAcpRequestError(err: unknown): Error {
   return new Error(String(err));
 }
 
+/**
+ * @purpose Read the live `currentValue` an agent reported for one config option.
+ * @param configOptions Raw `configOptions` array from any session response.
+ * @param optionId Config option id (`"model"` / `"thought_level"`).
+ * @returns The reported value, or `null` when absent or not a string.
+ */
+function liveConfigValue(configOptions: unknown, optionId: string): string | null {
+  if (!Array.isArray(configOptions)) return null;
+  const option = (configOptions as Array<{ id?: string; currentValue?: unknown }>).find(
+    (c) => c.id === optionId,
+  );
+  return typeof option?.currentValue === "string" ? option.currentValue : null;
+}
+
 export class AgyWorker {
   public readonly id: string;
   public readonly secret: string;
@@ -84,6 +122,8 @@ export class AgyWorker {
   public lastUsedAt = Date.now();
   public contextUsed = 0;
   public contextSize = 1_048_576;
+  /** Advertised by the agent during `initialize`; gates the session-resume route. */
+  public resumeSupported = false;
 
   private readonly config: GatewayConfig;
   private readonly logger: Logger;
@@ -123,6 +163,10 @@ export class AgyWorker {
       detached: process.platform !== "win32",
     });
     this.child = child;
+    installExitHook();
+    if (typeof child.pid === "number" && child.pid > 0 && process.platform !== "win32") {
+      liveProcessGroups.add(child.pid);
+    }
 
     child.stderr.on("data", (chunk: Buffer) => {
       const msg = chunk.toString("utf8").trim();
@@ -132,6 +176,7 @@ export class AgyWorker {
     });
 
     child.on("exit", (code, signal) => {
+      if (typeof child.pid === "number") liveProcessGroups.delete(child.pid);
       this.logger.debug({ code, signal }, "agy process exited");
       this.activeSink = null;
       if (this.state !== "DESTROYING" && this.state !== "TERMINATED") {
@@ -156,7 +201,7 @@ export class AgyWorker {
       void acpClient
         .connectWith(stream, async (clientCtx) => {
           this.ctx = clientCtx;
-          await clientCtx.request(acp.methods.agent.initialize, {
+          const initRes = (await clientCtx.request(acp.methods.agent.initialize, {
             protocolVersion: 1,
             clientCapabilities: {
               fs: {
@@ -188,7 +233,17 @@ export class AgyWorker {
               title: this.config.ACP_CLIENT_TITLE,
               version: this.config.ACP_CLIENT_VERSION,
             },
-          });
+          })) as unknown as { agentCapabilities?: { loadSession?: boolean } };
+          const caps = (
+            initRes as { agentCapabilities?: { sessionCapabilities?: { resume?: unknown } } }
+          ).agentCapabilities;
+          // Both the modern and legacy shape are honoured; absence of the capability keeps the
+          // resume route disabled so behaviour is byte-identical to the cold-replay-only build.
+          this.resumeSupported = Boolean(
+            caps?.sessionCapabilities?.resume !== undefined ||
+              (caps as { session_capabilities?: { resume?: unknown } })?.session_capabilities
+                ?.resume !== undefined,
+          );
           this.state = "STANDBY";
           resolve();
           await new Promise<void>((keepAliveResolve) => {
@@ -330,6 +385,81 @@ export class AgyWorker {
       });
     } catch (err) {
       throw mapAcpRequestError(err);
+    }
+  }
+
+  /**
+   * @purpose Re-bind an existing ACP session (Route `session_resume`) instead of replaying history.
+   * @rationale Measured on `agy` 1.5.21: `session/resume` with the full `session/new` parameter set
+   *   (`cwd` + `additionalDirectories` + `mcpServers`) keeps the provider prefix cache warm
+   *   (~2.3k full-price tokens vs ~42k for a transcript replay); omitting `cwd` busts the cache.
+   *   `session/load` is deliberately not used: it re-emits historical `agent_message_chunk`
+   *   notifications, which would duplicate prior assistant output to the client.
+   * @param options Fresh per-worker MCP URL (the gateway's loopback port is per-worker), model,
+   *   thought level, and the timeout budget for the resume round-trip.
+   * @throws Error mapped via `mapAcpRequestError` when the session no longer exists.
+   * @invariants Performs at most `2 + 2` sequential RPCs; skips any RPC whose value already matches.
+   */
+  public async resumeSession(options: {
+    mcpUrl: string | null;
+    model: string;
+    thoughtLevel: ThoughtLevel;
+    sessionId: string;
+    timeoutMs: number;
+  }): Promise<void> {
+    if (!this.ctx) throw new Error("Worker not initialized");
+
+    const mcpServers = options.mcpUrl
+      ? [{ type: "http" as const, name: "bridge", url: options.mcpUrl, headers: [] }]
+      : [];
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+    timer.unref();
+
+    try {
+      const resumed = (await Promise.race([
+        this.ctx.request(acp.methods.agent.session.resume, {
+          sessionId: options.sessionId,
+          cwd: this.config.SANDBOX_CWD,
+          additionalDirectories: [],
+          mcpServers,
+        } as never) as unknown as Promise<{ configOptions?: unknown }>,
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            "abort",
+            () => reject(new Error(`session/resume timed out after ${options.timeoutMs}ms`)),
+            { once: true },
+          );
+        }),
+      ])) as { configOptions?: unknown };
+
+      this.sessionId = options.sessionId;
+      this.currentModelId = options.model;
+      this.modelRegistry.updateFromConfigOptions(resumed.configOptions);
+
+      const liveModel = liveConfigValue(resumed.configOptions, "model");
+      if (liveModel !== null && liveModel !== options.model) {
+        const modelRes = (await this.ctx.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: this.sessionId,
+          configId: "model",
+          value: options.model,
+        })) as unknown as { configOptions?: unknown };
+        this.modelRegistry.updateFromConfigOptions(modelRes.configOptions);
+      }
+
+      const clamped = this.modelRegistry.clampThoughtLevel(options.model, options.thoughtLevel);
+      if (liveConfigValue(resumed.configOptions, "thought_level") !== clamped) {
+        await this.ctx.request(acp.methods.agent.session.setConfigOption, {
+          sessionId: this.sessionId,
+          configId: "thought_level",
+          value: clamped,
+        });
+      }
+    } catch (err) {
+      throw mapAcpRequestError(err);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

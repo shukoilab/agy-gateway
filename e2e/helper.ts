@@ -65,6 +65,9 @@ export async function startDevGateway(
       PORT: String(port),
       STANDBY_POOL_SIZE: "1",
       TOOL_BATCH_WINDOW_MS: "150",
+      // Route assertions read `x-agy-route`; force it on so tests are hermetic regardless of the
+      // developer's production `.env` (which should keep debug headers off).
+      EXPOSE_DEBUG_HEADERS: "true",
       LOG_LEVEL: "silent",
       ...envOverrides,
     },

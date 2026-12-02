@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12-02
+
+### Added
+- **Session Resume:** New `session_resume` route (Route 3) — when a warm hash misses but a committed session's history is a strict per-message prefix of the request, resumes the ACP session (`session/resume`) and sends only trailing messages. Eliminates full-history replay on history edits and cross-process continuity. Verified against `agy` 1.5.21: 6-turn/59.7k-char history cold replay `42,246` full-price tokens → resume `~2.3k` full + `~42–44k` provider-cached.
+- **Metrics Endpoint:** `GET /metrics` exposes route mix (`tool_resume`, `warm_hit`, `session_resume`, `cold_fallback`), resume success/failure counters with typed reasons, cumulative token totals (full vs cached), and session-index gauge.
+- **Resumable Session Index:** Bounded `SessionIndex` keyed by `(configHash, firstFingerprint)`, storing per-message SHA-256 fingerprints with LRU eviction (`SESSION_INDEX_MAX_ENTRIES`, `SESSION_INDEX_MAX_BYTES`) and single-owner lease invariant.
+
+### Changed
+- **Stream Guard:** `applyTokenLimit` now uses `gpt-tokenizer` incremental counter (`createIncrementalCounter`) instead of O(n²) full re-encode per chunk. Exact token accounting verified against `encode()` reference under randomized chunking.
+- **Model Endpoints:** `/v1/models` and `/v1/models/:id` now return strict OpenAI/Anthropic schema; matched `models.dev` records are attached as `x_agy` extension metadata instead of replacing the model object.
+- **Canonicalization:** Removed unused `fullHash` computation; tool arguments no longer re-canonicalized in hash path (stored canonical value reused).
+- **Worker Lifecycle:** `process.on("exit")` hook `SIGKILL`s all tracked `agy` process groups, ensuring zero orphaned processes on hard crash.
+- **Configuration:** Added `SESSION_REUSE_ENABLED`, `SESSION_RESUME_TIMEOUT_MS`, `SESSION_INDEX_MAX_ENTRIES`, `SESSION_INDEX_MAX_BYTES`, `SESSION_RESUME_MIN_DELTA_MESSAGES`, `EXPOSE_METRICS_ENDPOINT`.
+
+### Fixed
+- **Route 3 Single-Owner:** Committed session now detached from both `activeByHash` (warm map) and resume index on resume claim, preventing two processes from driving the same ACP session id.
+- **Resume Gate:** Session index registration gated on `worker.resumeSupported`; agents not advertising `sessionCapabilities.resume` never cause spawn-then-destroy cycles.
+- **Concurrency:** Parallel identical requests correctly yield one `warm_hit` + N `cold_fallback` with distinct workers (verified under load).
+
 ## [4.0.6] - 2026-12-02
 
 ### Added

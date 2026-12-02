@@ -166,3 +166,27 @@ export function buildColdPromptBlocks(req: InternalCanonicalRequest): ContentBlo
   const { transcriptXml, trailingImages } = flattenTranscript(req.messages);
   return [{ type: "text", text: escapeSlashCommand(transcriptXml) }, ...trailingImages];
 }
+
+/**
+ * @purpose Build ACP `ContentBlock[]` for a `session_resume` turn: only the messages the upstream
+ *   session does not already contain.
+ * @param req InternalCanonicalRequest.
+ * @param deltaStart Number of leading messages already present in the resumed session.
+ * @returns ACP ContentBlocks for `messages[deltaStart ..]`.
+ * @rationale The delta is emitted verbatim (single user block for the plain text, images appended)
+ *   because any rewrite changes the provider-visible prefix and busts the prompt cache that makes
+ *   resume cheaper than cold replay.
+ * @invariants Returns the single trailing user message as-is when `deltaStart === length - 1`; never
+ *   returns an empty array (callers guarantee at least one delta message).
+ */
+export function buildResumeDeltaBlocks(
+  req: InternalCanonicalRequest,
+  deltaStart: number,
+): ContentBlock[] {
+  const delta = req.messages.slice(Math.max(0, deltaStart));
+  if (delta.length === 1 && delta[0].role === "user") {
+    return buildUserContentBlocks(delta[0]);
+  }
+  const { transcriptXml, trailingImages } = flattenTranscript(delta);
+  return [{ type: "text", text: escapeSlashCommand(transcriptXml) }, ...trailingImages];
+}

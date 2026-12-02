@@ -8,7 +8,7 @@ import type { ResponseFormat, ToolChoice, ToolDefinition } from "./openai.js";
 
 export type ThoughtLevel = "low" | "medium" | "high" | "xhigh";
 
-export type RouteType = "tool_resume" | "warm_hit" | "cold_fallback";
+export type RouteType = "tool_resume" | "warm_hit" | "session_resume" | "cold_fallback";
 
 export interface CanonicalTextPart {
   type: "text";
@@ -62,5 +62,10 @@ export interface InternalCanonicalRequest {
   ignoredParams: string[];
   configHash: string;
   parentHash: string;
-  fullHash: string;
+  /**
+   * Per-message identity fingerprints (`f64[i]` = SHA-256 of canonical message `i`).
+   * Used by the session-resume index to prove a stored conversation is a strict prefix
+   * of this request; fed by `normalizeRequest` in the same pass that hashes the prefix.
+   */
+  fingerprints: string[];
 }

@@ -6,6 +6,7 @@ import { type FetchLike, ModelsDevCatalog } from "../../src/acp/catalog.js";
 import { ModelRegistry } from "../../src/acp/models.js";
 import { WorkerPool } from "../../src/acp/pool.js";
 import { loadConfig } from "../../src/config.js";
+import { MetricsRegistry } from "../../src/http/metrics.js";
 import {
   handleGetAnthropicModel,
   handleGetModel,
@@ -128,16 +129,30 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
     expect(listRes.getStatus()).toBe(200);
     const listData = listRes.getJson().data as Array<Record<string, unknown>>;
     expect(listData).toHaveLength(3);
-    expect(listData[0]).toEqual(SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"]);
-    expect(listData[0].temperature).toBe(false);
-    expect(listData[1]).toEqual(SAMPLE_CATALOG_JSON.anthropic.models["claude-opus-4-6"]);
+    // Matched models keep the standard Model shape; the models.dev record is extension metadata.
+    expect(listData[0]).toMatchObject({
+      id: "gemini-4-hydrogen",
+      object: "model",
+      owned_by: "antigravity",
+      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+    });
+    expect(listData[0].temperature).toBeUndefined();
+    expect(listData[1]).toMatchObject({
+      object: "model",
+      owned_by: "antigravity",
+      x_agy: SAMPLE_CATALOG_JSON.anthropic.models["claude-opus-4-6"],
+    });
     expect(Object.keys(listData[2]).sort()).toEqual(["created", "id", "object", "owned_by"]);
 
     // Single OpenAI: matched -> verbatim, unmatched -> default, unknown -> 404
     const getMatched = createMockRes();
     handleGetModel(getMatched.res, registry, "gemini-4-hydrogen");
     expect(getMatched.getStatus()).toBe(200);
-    expect(getMatched.getJson()).toEqual(SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"]);
+    expect(getMatched.getJson()).toMatchObject({
+      object: "model",
+      owned_by: "antigravity",
+      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+    });
 
     const getMissing = createMockRes();
     handleGetModel(getMissing.res, registry, "does-not-exist");
@@ -152,7 +167,13 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
     expect(anthJson.first_id).toBe("gemini-4-hydrogen");
     expect(anthJson.last_id).toBe("unknown-local-model");
     const anthData = anthJson.data as Array<Record<string, unknown>>;
-    expect(anthData[0]).toEqual(SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"]);
+    expect(anthData[0]).toMatchObject({
+      type: "model",
+      id: "gemini-4-hydrogen",
+      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+    });
+    expect(typeof anthData[0].display_name).toBe("string");
+    expect(typeof anthData[0].created_at).toBe("string");
     expect(anthData[2]).toMatchObject({
       type: "model",
       id: "unknown-local-model",
@@ -162,7 +183,10 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
     const anthSingle = createMockRes();
     handleGetAnthropicModel(anthSingle.res, registry, "gemini-4-hydrogen");
     expect(anthSingle.getStatus()).toBe(200);
-    expect(anthSingle.getJson()).toEqual(SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"]);
+    expect(anthSingle.getJson()).toMatchObject({
+      type: "model",
+      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+    });
   });
 
   it("enforces single-flight concurrency and retains stale cache on HTTP error / malformed JSON", async () => {
@@ -223,6 +247,7 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
       bridge,
       mcpServer,
       modelRegistry: registry,
+      metrics: new MetricsRegistry(),
     });
 
     try {
@@ -238,7 +263,10 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
       const bodyDefault = (await resDefault.json()) as { data: Array<Record<string, unknown>> };
       expect(bodyDefault.data.length).toBeGreaterThan(0);
       const hydrogen = bodyDefault.data.find((m) => m.id === "gemini-4-hydrogen");
-      expect(hydrogen).toEqual(SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"]);
+      expect(hydrogen).toMatchObject({
+        object: "model",
+        x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+      });
     } finally {
       catalog.close();
       await httpServer.stop();

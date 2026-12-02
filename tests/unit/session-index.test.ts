@@ -1,0 +1,229 @@
+import { describe, expect, it } from "vitest";
+import { SessionIndex } from "../../src/canonical/session-index.js";
+import { loadConfig } from "../../src/config.js";
+import { createLogger } from "../../src/utils/logger.js";
+
+const logger = createLogger("silent");
+const config = loadConfig({
+  SESSION_INDEX_MAX_ENTRIES: "4",
+  SESSION_INDEX_MAX_BYTES: "65536",
+  SESSION_RESUME_MIN_DELTA_MESSAGES: "1",
+});
+
+function fp(...ids: string[]): string[] {
+  // Stable 64-char fingerprints standing in for SHA-256 digests.
+  return ids.map((id) => id.padEnd(64, "0"));
+}
+
+function index(): SessionIndex {
+  return new SessionIndex(config, logger);
+}
+
+describe("SessionIndex prefix proof", () => {
+  it("resumes when the stored history is a strict prefix (delta is the new user turn)", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    const taken = idx.take(bucket, fp("m0", "m1", "m2"), false);
+    expect(taken?.sessionId).toBe("s1");
+    expect(idx.stats().sessions).toBe(0);
+  });
+
+  it("refuses resume when an earlier message changed (history edit)", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.take(bucket, fp("m0", "m1-CHANGED", "m2"), false)).toBeNull();
+    // The entry survives a failed match so a later valid continuation can still use it.
+    expect(idx.stats().sessions).toBe(1);
+  });
+
+  it("refuses resume on rewind (stored longer than incoming)", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1", "m2"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+  });
+
+  it("is single-owner: two takes cannot both succeed", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.take(bucket, fp("m0", "m1"), false)?.sessionId).toBe("s1");
+    expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+  });
+
+  it("picks the longest matching prefix among siblings", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "short",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 1,
+    });
+    idx.register(bucket, {
+      sessionId: "long",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1", "m2"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.take(bucket, fp("m0", "m1", "m2", "m3"), false)?.sessionId).toBe("long");
+  });
+
+  it("enforces the minimum delta and never resumes with nothing to send", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+  });
+
+  it("isolates conversations by bucket (parallel threads never cross-resume)", () => {
+    const idx = index();
+    const bucketA = SessionIndex.bucketKey("cfg", fp("a0")) as string;
+    idx.register(bucketA, {
+      sessionId: "A",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("a0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(
+      idx.take(SessionIndex.bucketKey("cfg", fp("b0")) as string, fp("b0", "b1"), false),
+    ).toBeNull();
+    expect(idx.take(bucketA, fp("a0", "a1"), false)?.sessionId).toBe("A");
+  });
+
+  it("removes the oldest entry when the entry cap is reached", () => {
+    const idx = index();
+    for (let i = 0; i < 6; i++) {
+      idx.register(SessionIndex.bucketKey("cfg", fp(`k${i}`)) as string, {
+        sessionId: `s${i}`,
+        model: "m",
+        thoughtLevel: "medium",
+        useMcp: false,
+        fingerprints: fp(`k${i}`),
+        bytes: 0,
+        lastUsedAt: i,
+      });
+    }
+    expect(idx.stats().sessions).toBe(4);
+    expect(
+      idx.take(SessionIndex.bucketKey("cfg", fp("k0")) as string, fp("k0", "x"), false),
+    ).toBeNull();
+    expect(
+      idx.take(SessionIndex.bucketKey("cfg", fp("k5")) as string, fp("k5", "x"), false)?.sessionId,
+    ).toBe("s5");
+  });
+
+  it("refuses resume when the tool scope changed (MCP binding mismatch)", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "toolish",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: true,
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    // A tool-less continuation cannot reuse a session bound to the MCP bridge.
+    expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+    // The entry survives so a later tool-bearing continuation still resumes it.
+    expect(idx.take(bucket, fp("m0", "m1"), true)?.sessionId).toBe("toolish");
+  });
+
+  it("peek reports a claimable session without consuming it", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    expect(idx.peek(bucket, fp("m0", "m1", "m2"), false)?.sessionId).toBe("s1");
+    // Still claimable: peek is non-destructive.
+    expect(idx.stats().sessions).toBe(1);
+    expect(idx.take(bucket, fp("m0", "m1", "m2"), false)?.sessionId).toBe("s1");
+    expect(idx.peek(bucket, fp("m0", "m1", "m2"), false)).toBeNull();
+  });
+
+  it("drops a session on compaction/destroy invalidation", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+    idx.remove("s1");
+    expect(idx.stats().sessions).toBe(0);
+    expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+  });
+});

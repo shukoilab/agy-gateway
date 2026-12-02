@@ -19,12 +19,15 @@ function resolveCreatedMs(m: ModelDescriptor): number {
  * @purpose Format ModelDescriptor as a strictly standard OpenAI `Model` object (`id`, `object`, `created`, `owned_by`).
  * @rationale OpenAI's official `Model` schema (`openai/resources/models.d.ts`) defines only `id`, `object`, `created`, `owned_by`.
  */
-function toOpenAIModel(m: ModelDescriptor) {
+function toOpenAIModel(m: ModelDescriptor, catalogRaw?: Record<string, unknown>) {
   return {
     id: m.id,
     object: "model" as const,
     created: Math.floor(resolveCreatedMs(m) / 1000),
     owned_by: "antigravity",
+    // `models.dev` records do not satisfy the OpenAI `Model` schema (`object`/`owned_by` are
+    // missing), so they are attached as extension metadata instead of replacing the model object.
+    ...(catalogRaw !== undefined ? { x_agy: catalogRaw } : {}),
   };
 }
 
@@ -32,7 +35,7 @@ function toOpenAIModel(m: ModelDescriptor) {
  * @purpose Format ModelDescriptor as an Anthropic `ModelInfo` object (`type`, `id`, `display_name`, `created_at`, `max_input_tokens`, `max_tokens`, `capabilities`).
  * @rationale Aligns directly with Anthropic's `ModelInfo` schema; omits fields not verified from ACP or `models.dev`.
  */
-function toAnthropicModel(m: ModelDescriptor) {
+function toAnthropicModel(m: ModelDescriptor, catalogRaw?: Record<string, unknown>) {
   const maxInputTokens = m.contextWindow ?? m.catalog?.contextLimit;
   const maxTokens = m.catalog?.outputLimit;
   const inputModalities = m.catalog?.modalities?.input;
@@ -62,6 +65,9 @@ function toAnthropicModel(m: ModelDescriptor) {
         ? { structured_outputs: { supported: m.catalog.structuredOutput } }
         : {}),
     },
+    // Same rationale as the OpenAI shape: keep `ModelInfo` conforming and expose the raw
+    // `models.dev` record under an extension key.
+    ...(catalogRaw !== undefined ? { x_agy: catalogRaw } : {}),
   };
 }
 
@@ -70,10 +76,9 @@ function toAnthropicModel(m: ModelDescriptor) {
  */
 export function handleListModels(res: ServerResponse, registry: ModelRegistry): void {
   const catalog = registry.getCatalog();
-  const models = registry.listModels().map((m) => {
-    const raw = catalog?.getRawModelEntry(m.id);
-    return raw ?? toOpenAIModel(m);
-  });
+  const models = registry
+    .listModels()
+    .map((m) => toOpenAIModel(m, catalog?.getRawModelEntry(m.id)));
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(
     JSON.stringify({
@@ -106,9 +111,8 @@ export function handleGetModel(
     return;
   }
 
-  const raw = registry.getCatalog()?.getRawModelEntry(model.id);
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(raw ?? toOpenAIModel(model)));
+  res.end(JSON.stringify(toOpenAIModel(model, registry.getCatalog()?.getRawModelEntry(model.id))));
 }
 
 /**
@@ -116,10 +120,9 @@ export function handleGetModel(
  */
 export function handleListAnthropicModels(res: ServerResponse, registry: ModelRegistry): void {
   const catalog = registry.getCatalog();
-  const models = registry.listModels().map((m) => {
-    const raw = catalog?.getRawModelEntry(m.id);
-    return raw ?? toAnthropicModel(m);
-  });
+  const models = registry
+    .listModels()
+    .map((m) => toAnthropicModel(m, catalog?.getRawModelEntry(m.id)));
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(
     JSON.stringify({
@@ -156,7 +159,8 @@ export function handleGetAnthropicModel(
     return;
   }
 
-  const raw = registry.getCatalog()?.getRawModelEntry(model.id);
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(raw ?? toAnthropicModel(model)));
+  res.end(
+    JSON.stringify(toAnthropicModel(model, registry.getCatalog()?.getRawModelEntry(model.id))),
+  );
 }

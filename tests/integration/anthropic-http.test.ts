@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ModelRegistry } from "../../src/acp/models.js";
 import { WorkerPool } from "../../src/acp/pool.js";
 import { loadConfig } from "../../src/config.js";
+import { MetricsRegistry } from "../../src/http/metrics.js";
 import { GatewayHttpServer } from "../../src/http/server.js";
 import { ReverseMcpBridge } from "../../src/mcp/bridge.js";
 import { LoopbackMcpServer } from "../../src/mcp/server.js";
@@ -37,6 +38,7 @@ describe("Anthropic Messages API Integration (fake-agy)", () => {
     bridge,
     mcpServer,
     modelRegistry,
+    metrics: new MetricsRegistry(),
   });
 
   let baseUrl = "";

@@ -1,5 +1,6 @@
 import { chmod, mkdir } from "node:fs/promises";
 import type { Logger } from "pino";
+import { SessionIndex, type StoredSession } from "../canonical/session-index.js";
 import type { GatewayConfig } from "../config.js";
 import type { ReverseMcpBridge } from "../mcp/bridge.js";
 import type { ModelRegistry } from "./models.js";
@@ -7,8 +8,8 @@ import { AgyWorker } from "./worker.js";
 
 /**
  * @purpose Two-Tier Worker Pool managing Tier-1 Standby (`initialize`-complete) and Tier-2 Active (`IDLE` / `SUSPENDED_ON_TOOL`) `AgyWorker` instances.
- * @rationale Eliminates ~288ms initialize overhead on Cold Fallback and ~4.13s total handshake on Warm Hits, while bounding total subprocesses to MAX_TOTAL_WORKERS.
- * @invariants Total live workers <= MAX_TOTAL_WORKERS; atomic acquisition prevents concurrent requests from claiming the same IDLE worker.
+ * @rationale Eliminates ~288ms initialize overhead on Cold Fallback and ~4.13s total handshake on Warm Hits, while bounding total subprocesses to MAX_TOTAL_WORKERS. Also owns the resume index so every destruction path invalidates it in one place.
+ * @invariants Total live workers <= MAX_TOTAL_WORKERS; atomic acquisition prevents concurrent requests from claiming the same IDLE worker; a session id is owned by at most one worker.
  */
 
 export class PoolOverloadedError extends Error {
@@ -31,6 +32,7 @@ export class WorkerPool {
   private readonly initializingStandby = new Set<Promise<void>>();
   private readonly allWorkers = new Map<string, AgyWorker>();
   private readonly activeByHash = new Map<string, AgyWorker>();
+  private readonly sessionIndex: SessionIndex;
   private reaperTimer: NodeJS.Timeout | null = null;
   private shuttingDown = false;
   private modelsProbed = false;
@@ -45,6 +47,17 @@ export class WorkerPool {
     this.logger = logger;
     this.modelRegistry = modelRegistry;
     this.bridge = bridge;
+    this.sessionIndex = new SessionIndex(config, logger);
+  }
+
+  /** @purpose Live resume index (read by `/metrics` and tests). */
+  public getSessionIndex(): SessionIndex {
+    return this.sessionIndex;
+  }
+
+  /** @purpose `true` when the operator enabled reuse and this worker's agent advertises resume. */
+  public canResume(worker: AgyWorker): boolean {
+    return this.config.SESSION_REUSE_ENABLED && worker.resumeSupported;
   }
 
   public async start(): Promise<void> {
@@ -109,6 +122,9 @@ export class WorkerPool {
       return null;
     }
     this.activeByHash.delete(parentHash);
+    // The live worker now owns its session id exclusively; a concurrent request must not be able to
+    // claim the same sid through the resume index (two processes on one sid corrupts shared state).
+    if (worker.sessionId) this.sessionIndex.remove(worker.sessionId);
     worker.state = "GENERATING";
     worker.lastUsedAt = Date.now();
     return worker;
@@ -169,15 +185,97 @@ export class WorkerPool {
   }
 
   /**
-   * @purpose Destroy a worker, remove it from all indices, and clean up its MCP bridge.
+   * @purpose Destroy a worker, drop it from the pool/warm indices, and clean up its MCP bridge.
+   * @param opts.keepResumable Keep the worker's ACP session in the resume index after teardown.
+   *   `session/close` does not delete server-side state (verified against `agy` 1.5.21), so a cleanly
+   *   committed session survives its worker and can be resumed later. Only pass this for clean
+   *   idle reaps; a dirty/aborted/compacted session must be dropped so no stale prefix is resumed.
    */
-  public async destroyWorker(worker: AgyWorker): Promise<void> {
+  public async destroyWorker(
+    worker: AgyWorker,
+    opts: { keepResumable?: boolean } = {},
+  ): Promise<void> {
     if (worker.committedHash) {
       this.activeByHash.delete(worker.committedHash);
+    }
+    if (worker.sessionId && !opts.keepResumable) {
+      this.sessionIndex.remove(worker.sessionId);
     }
     this.allWorkers.delete(worker.id);
     this.bridge.unregisterWorker(worker.id);
     await worker.destroy();
+  }
+
+  /**
+   * @purpose Claim a suspended worker whose history is provably a prefix of the incoming request.
+   * @param bucketKey Conversation bucket (`configHash:firstFingerprint`).
+   * @param fingerprints Per-message fingerprints of the incoming request.
+   * @returns The claimed stored session, or `null` when no strict prefix exists.
+   * @invariants Atomic: `SessionIndex.take()` removes the entry, so two requests cannot both win.
+   */
+  public async claimResumableSession(
+    bucketKey: string,
+    fingerprints: string[],
+    useMcp: boolean,
+  ): Promise<StoredSession | null> {
+    if (!this.config.SESSION_REUSE_ENABLED) return null;
+    const claimed = this.sessionIndex.peek(bucketKey, fingerprints, useMcp);
+    if (!claimed) return null;
+
+    // A committed session lives in both `activeByHash` and the resume index. Resuming it detaches it
+    // from the warm worker first: two processes driving one sid corrupts shared on-disk state, so the
+    // stale holder is destroyed before the claimer takes ownership.
+    const stale: AgyWorker[] = [];
+    for (const [hash, worker] of this.activeByHash) {
+      if (worker.sessionId === claimed.sessionId) {
+        this.activeByHash.delete(hash);
+        worker.committedHash = null;
+        stale.push(worker);
+      }
+    }
+
+    const taken = this.sessionIndex.take(bucketKey, fingerprints, useMcp);
+    if (!taken) return null;
+    await Promise.allSettled(stale.map((w) => this.destroyWorker(w)));
+    return taken;
+  }
+
+  /**
+   * @purpose Cheap pre-check so a request only claims a worker when a session will actually resume.
+   */
+  public hasResumableSession(bucketKey: string, fingerprints: string[], useMcp: boolean): boolean {
+    if (!this.config.SESSION_REUSE_ENABLED) return false;
+    return this.sessionIndex.peek(bucketKey, fingerprints, useMcp) !== null;
+  }
+
+  /**
+   * @purpose Re-register a session after a completed turn (same sid, longer fingerprint array).
+   * @param bucketKey Conversation bucket.
+   * @param sessionId ACP session id.
+   * @param fingerprints Post-turn fingerprint array (`request fingerprints + assistant message`).
+   * @param meta Model, thought level, and reverse-MCP binding the session is valid for.
+   */
+  public registerResumableSession(
+    bucketKey: string,
+    sessionId: string,
+    fingerprints: string[],
+    meta: { model: string; thoughtLevel: string; useMcp: boolean },
+  ): void {
+    if (!this.config.SESSION_REUSE_ENABLED) return;
+    this.sessionIndex.register(bucketKey, {
+      sessionId,
+      model: meta.model,
+      thoughtLevel: meta.thoughtLevel,
+      useMcp: meta.useMcp,
+      fingerprints,
+      bytes: 0,
+      lastUsedAt: Date.now(),
+    });
+  }
+
+  /** @purpose Drop a session from the resume index (compaction invalidates upstream context). */
+  public forgetResumableSession(sessionId: string | null): void {
+    if (sessionId) this.sessionIndex.remove(sessionId);
   }
 
   private replenishStandby(): void {
@@ -233,7 +331,7 @@ export class WorkerPool {
       this.activeByHash.delete(oldest.committedHash);
     }
     oldest.state = "DESTROYING";
-    await this.destroyWorker(oldest);
+    await this.destroyWorker(oldest, { keepResumable: true });
     return true;
   }
 
@@ -250,7 +348,8 @@ export class WorkerPool {
       }
     }
     for (const w of expired) {
-      await this.destroyWorker(w);
+      // Clean idle session: keep its ACP session resumable after the process is gone.
+      await this.destroyWorker(w, { keepResumable: true });
     }
   }
 

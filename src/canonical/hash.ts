@@ -7,7 +7,6 @@ import type { ResponseFormat, ToolChoice, ToolDefinition } from "../types/openai
  * @rationale Ensures identical semantic requests produce identical cache keys regardless of JSON property order or whitespace.
  * @invariants Pure functions; O(N) in serialized payload size.
  */
-
 function sortValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") {
     return value;
@@ -77,33 +76,52 @@ export function computeConfigHash(input: ConfigHashInput): string {
   return sha256Hex(canonicalJsonStringify(input));
 }
 
-function toHashableMessages(messages: CanonicalMessage[]): unknown[] {
-  return messages.map((msg) => {
-    if (msg.role === "user") {
-      return {
-        role: "user",
-        parts: msg.parts.map((p) =>
-          p.type === "text" ? { type: "text", text: p.text } : { type: "image", sha256: p.sha256 },
-        ),
-      };
-    }
-    if (msg.role === "assistant") {
-      return {
-        role: "assistant",
-        text: msg.text,
-        toolCalls: msg.toolCalls.map((tc: CanonicalToolCall) => ({
-          id: tc.id,
-          name: tc.name,
-          arguments: canonicalizeArguments(tc.arguments),
-        })),
-      };
-    }
+function toHashableMessage(msg: CanonicalMessage): unknown {
+  if (msg.role === "user") {
     return {
-      role: "tool",
-      toolCallId: msg.toolCallId,
-      content: msg.content,
+      role: "user",
+      parts: msg.parts.map((p) =>
+        p.type === "text" ? { type: "text", text: p.text } : { type: "image", sha256: p.sha256 },
+      ),
     };
-  });
+  }
+  if (msg.role === "assistant") {
+    return {
+      role: "assistant",
+      text: msg.text,
+      // `arguments` is already canonical at ingest (normalize.ts); re-canonicalizing here cost a
+      // second JSON.parse + deep sort per tool call per request. Kept idempotent-safe instead.
+      toolCalls: msg.toolCalls.map((tc: CanonicalToolCall) => ({
+        id: tc.id,
+        name: tc.name,
+        arguments: tc.arguments,
+      })),
+    };
+  }
+  return {
+    role: "tool",
+    toolCallId: msg.toolCallId,
+    content: msg.content,
+  };
+}
+
+/**
+ * @purpose Compute the identity fingerprint of a single canonical message.
+ * @param msg Canonical message.
+ * @returns 64-char hex SHA-256 digest over the message's canonical form.
+ * @invariants Equal iff the two messages hash to the same canonical JSON; feeds the resume prefix proof.
+ */
+export function fingerprintMessage(msg: CanonicalMessage): string {
+  return sha256Hex(canonicalJsonStringify(toHashableMessage(msg)));
+}
+
+/**
+ * @purpose Compute the identity fingerprint of every message, in order.
+ * @param messages Canonical messages.
+ * @returns Array of 64-char hex digests aligned with `messages` indices.
+ */
+export function fingerprintMessages(messages: CanonicalMessage[]): string[] {
+  return messages.map(fingerprintMessage);
 }
 
 /**
@@ -116,7 +134,7 @@ export function computePrefixHash(configHash: string, messages: CanonicalMessage
   return sha256Hex(
     canonicalJsonStringify({
       configHash,
-      messages: toHashableMessages(messages),
+      messages: messages.map(toHashableMessage),
     }),
   );
 }

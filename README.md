@@ -6,29 +6,39 @@
 [![Biome](https://img.shields.io/badge/Biome-Lint%20%26%20Format-60A5FA?logo=biome&logoColor=white)](https://biomejs.dev/)
 [![Vitest](https://img.shields.io/badge/Vitest-Tested-6E9F18?logo=vitest&logoColor=white)](https://vitest.dev/)
 
-A stateless HTTP/SSE gateway that exposes the local Antigravity ACP server (`agy acp`) through **OpenAI Chat Completions** and **Anthropic Messages** compatible APIs, implementing **Pattern C** (*Stateless API Surface + Ephemeral Warm Cache + Stateless Cold Fallback*) as specified in [docs/prd.md](docs/prd.md).
+Stateless HTTP/SSE gateway exposing the local Antigravity ACP server (`agy acp`) through **OpenAI Chat Completions** and **Anthropic Messages** compatible APIs. Built on **Pattern C** (*stateless API surface + ephemeral warm cache + stateless cold fallback*).
 
-## Architecture Overview
+## Architecture
 
-`agy-gateway` bridges stateless HTTP clients with the stateful `agy acp` stdio JSON-RPC 2.0 protocol (`@agentclientprotocol/sdk/unstable`), reproducing the verified Zed → `agy` client fingerprint (`clientInfo` + `clientCapabilities`):
+Bridges stateless HTTP clients with the stateful `agy acp` stdio JSON-RPC 2.0 protocol (`@agentclientprotocol/sdk/unstable`), reproducing the verified Zed → `agy` client fingerprint (`clientInfo` + `clientCapabilities`). Four routes, tried in this order:
 
-- **Route 1 (`tool_resume`):** Resumes suspended `agy` sessions in-process via a loopback **Reverse-MCP Tool Bridge** (`127.0.0.1:0`) when trailing `role: "tool"` / `tool_result` messages match pending `tool_call_id`s.
-- **Route 2 (`warm_hit`):** Reuses `IDLE` Tier-2 workers indexed by deterministic SHA-256 `parentHash` with zero handshake overhead.
-- **Route 3 (`cold_fallback`):** Claims a pre-initialized Tier-1 standby worker, creates an isolated session, and replays history via a deterministic XML `<conversation_transcript>` flattener.
+| # | Route | Mechanism |
+| :-: | :--- | :--- |
+| 1 | `tool_resume` | Resumes a suspended session in-process via a loopback **Reverse-MCP Tool Bridge** (`127.0.0.1:0`) when trailing `role: "tool"` / `tool_result` messages match pending `tool_call_id`s. |
+| 2 | `warm_hit` | Reuses an `IDLE` Tier-2 worker indexed by deterministic SHA-256 `parentHash` — zero handshake. |
+| 3 | `session_resume` | On warm-hash miss, if a committed session's history is a strict per-message prefix of the request, resumes it (`session/resume`) and sends only the trailing messages. |
+| 4 | `cold_fallback` | Claims a pre-initialized Tier-1 standby and replays history via a deterministic XML `<conversation_transcript>` flattener. |
 
-Worker lifecycle is bounded by `STANDBY_POOL_SIZE` / `MAX_TOTAL_WORKERS`, idle TTL eviction, per-turn timeouts, and `SIGTERM` → `SIGKILL` teardown, so no orphaned `agy` processes survive shutdown or client disconnects.
+`session_resume` is what makes coding agents cheap: a prefix-proven resume re-sends only the new turns instead of re-buying the whole transcript. Measured against `agy` 1.5.21 on a 59.7k-char / 6-turn history — cold replay `42,246` full-price input tokens, resume `~2.3k` full + `~42–44k` provider-cached, with correct recall. Set `SESSION_REUSE_ENABLED=false` to disable route 3 and reproduce the original three-route behaviour byte-identically.
+
+Correctness guards for route 3 (each verified by a unit test): strict prefix match per message hash, single-owner lease (a claimed session id is destroyed from every other index so two processes can never drive it), tool-scope match (`useMcp` must equal the session's binding), and a minimum-delta floor. Resume is only attempted when the agent advertises `sessionCapabilities.resume`; otherwise the route is skipped entirely.
+
+Worker lifecycle is bounded by `STANDBY_POOL_SIZE` / `MAX_TOTAL_WORKERS`, idle TTL eviction, and per-turn timeouts. Teardown is `SIGTERM` → `SIGKILL` over the whole process group, plus a `process.on("exit")` hook that `SIGKILL`s every tracked group — so a hard crash leaves no orphaned `agy` process.
 
 ## Endpoints
 
 | Method & Path | Description | Auth |
 | :--- | :--- | :--- |
-| `POST /v1/chat/completions` | OpenAI Chat Completions (streaming SSE & JSON) | Optional (`Bearer` or `x-api-key`) |
-| `POST /v1/messages` | Anthropic Messages (streaming SSE & JSON) | Optional (`Bearer` or `x-api-key`) |
-| `GET /v1/models` | Live models from `agy` `configOptions` (OpenAI shape; Anthropic shape when `anthropic-version` is sent) | Optional |
+| `POST /v1/chat/completions` | OpenAI Chat Completions (SSE stream & JSON) | Optional |
+| `POST /v1/messages` | Anthropic Messages (SSE stream & JSON) | Optional |
+| `GET /v1/models` | Live models from `agy` `configOptions` (OpenAI shape; Anthropic shape when `anthropic-version` is present) | Optional |
 | `GET /v1/models/:model` | Single model descriptor (same shape switching) | Optional |
-| `GET /healthz` | Process pool diagnostics & readiness | Public |
+| `GET /healthz` | Pool diagnostics & readiness | Public |
+| `GET /metrics` | Route mix, resume success/failure, full vs cached prompt tokens, session-index gauge (404 when `EXPOSE_METRICS_ENDPOINT=false`) | Public |
 
-`GET /healthz` and unknown routes are the only non-`/v1` paths. When `GATEWAY_API_KEY` is empty, ingress auth is disabled.
+Auth is an optional `Authorization: Bearer` or `x-api-key` check against `GATEWAY_API_KEY`; empty disables it. `/healthz`, `/metrics`, and unknown routes are the only non-`/v1` paths.
+
+`/v1/models` always returns the standard schema — `object`/`created`/`owned_by` for OpenAI, `type`/`display_name`/`created_at`/`capabilities` for Anthropic. When a model matches a `models.dev` record, that raw record is attached under `x_agy` instead of replacing the object.
 
 ### Request Feature Support
 
@@ -37,39 +47,37 @@ Worker lifecycle is bounded by `STANDBY_POOL_SIZE` / `MAX_TOTAL_WORKERS`, idle T
 | OpenAI | `messages` (`system`/`developer`/`user`/`assistant`/`tool`), `tools`, `tool_choice` (`none`/`auto`/`required`/function), `parallel_tool_calls`, `reasoning_effort`, `stop` (max 4), `max_tokens` / `max_completion_tokens`, `response_format` (`text`, `json_object`, `json_schema`), multimodal `image_url`, `stream`, `stream_options.include_usage` |
 | Anthropic | Required `max_tokens`, `messages` + optional `system`, content blocks (`text`, `image` base64/url, `tool_use`, `tool_result`, `thinking`), `tools` + `tool_choice` (`auto`/`any`/`tool`/`none`, `disable_parallel_tool_use`), `stop_sequences` (max 4), `thinking.budget_tokens`, `metadata.user_id`, `stream` |
 
-Usage mapping: `prompt_tokens` = ACP input + cached-read tokens, `completion_tokens` = output tokens, `completion_tokens_details.reasoning_tokens` = thought tokens. Anthropic `stop_reason` values (`end_turn`, `max_tokens`, `tool_use`, `stop_sequence`) map from the OpenAI `finish_reason`. Unknown or unavailable models return `404 model_not_found`.
+Usage mapping: `prompt_tokens` = ACP input + cached-read tokens, `completion_tokens` = output tokens, `completion_tokens_details.reasoning_tokens` = thought tokens. Anthropic `stop_reason` (`end_turn`, `max_tokens`, `tool_use`, `stop_sequence`) derives from the OpenAI `finish_reason`. Unknown models return `404 model_not_found`.
 
-Any `anthropic-version` header must match `YYYY-MM-DD`; it is accepted as-is and only selects the Anthropic response shape on `/v1/models`. Requests without the header keep the OpenAI shape.
+Any `anthropic-version` header must match `YYYY-MM-DD`; it is accepted as-is and only selects the Anthropic shape on `/v1/models`. Without it, the OpenAI shape is returned.
 
-## Installation & Setup
+## Installation
 
 ### 1. Prerequisites
 
-- **Node.js:** `>= 22.0.0`
-- **pnpm:** `>= 10.x`
-- **Antigravity CLI (`agy`):** installed and authenticated, available on `PATH` (override with `AGY_BIN_PATH`)
+- **Node.js** `>= 22.0.0`
+- **pnpm** `>= 10.x`
+- **Antigravity CLI (`agy`)** installed and authenticated on `PATH` (override with `AGY_BIN_PATH`)
 
 ```bash
-node -v
-pnpm -v
-agy --version
+node -v && pnpm -v && agy --version
 ```
 
-### 2. Install Dependencies
+### 2. Install
 
 ```bash
 pnpm install
 ```
 
-### 3. Configuration (Environment Variables)
+### 3. Configuration
 
-All runtime parameters are validated at startup via Zod (`src/config.ts`). Copy `.env.example` to `.env` and adjust values:
+All runtime parameters are Zod-validated at startup (`src/config.ts`); an invalid value fails fast.
 
 ```bash
 cp .env.example .env
 ```
 
-The gateway reads `process.env` only; it does not auto-load `.env`. Load it explicitly, for example:
+The gateway reads `process.env` only — it does **not** auto-load `.env`. Load it explicitly:
 
 ```bash
 # Development
@@ -91,44 +99,46 @@ node --env-file=.env dist/index.js
 | `ACP_CLIENT_TITLE` | `Zed` | ACP `clientInfo.title` fingerprint |
 | `ACP_CLIENT_VERSION` | `1.30.2+stable.398.610ea4b8de1c6e887f03563f067278002f41256e` | ACP `clientInfo.version` fingerprint |
 | `SANDBOX_CWD` | `/tmp/agy-gateway-sandbox` | Sandbox `cwd` for `agy` sessions (created read-only) |
-| `STANDBY_POOL_SIZE` | `2` | Pre-initialized Tier-1 standby workers |
+| `STANDBY_POOL_SIZE` | `2` | Pre-initialized Tier-1 standby workers (≤ `MAX_TOTAL_WORKERS`) |
 | `MAX_TOTAL_WORKERS` | `12` | Hard cap on concurrent `agy` processes |
 | `WARM_SESSION_TTL_MS` | `900000` | Idle TTL in ms for Tier-2 workers (15m) |
-| `SESSION_CLOSE_TIMEOUT_MS` | `1000` | Graceful ACP `session/close` timeout in ms during teardown |
-| `WORKER_SIGKILL_GRACE_MS` | `2000` | Grace period in ms between `SIGTERM` and `SIGKILL` |
-| `SUSPENDED_TOOL_TIMEOUT_MS` | `300000` | Max wait in ms for a worker in `SUSPENDED_ON_TOOL` (5m) |
+| `SESSION_CLOSE_TIMEOUT_MS` | `1000` | Graceful ACP `session/close` timeout during teardown |
+| `WORKER_SIGKILL_GRACE_MS` | `2000` | Grace period between `SIGTERM` and `SIGKILL` |
+| `SUSPENDED_TOOL_TIMEOUT_MS` | `300000` | Max wait for a `SUSPENDED_ON_TOOL` worker (5m) |
 | `TOOL_BATCH_WINDOW_MS` | `25` | Micro-batch window for parallel MCP tool calls |
-| `PROMPT_TIMEOUT_MS` | `600000` | Hard timeout in ms per `session/prompt` turn (10m) |
-| `COMPACT_TIMEOUT_MS` | `60000` | Timeout in ms for background `/compact` |
+| `PROMPT_TIMEOUT_MS` | `600000` | Hard timeout per `session/prompt` turn (10m) |
+| `COMPACT_TIMEOUT_MS` | `60000` | Timeout for background `/compact` |
 | `COMPACTION_THRESHOLD` | `0.85` | Context ratio (`used/size`) triggering `/compact` |
-| `MAX_REQUEST_BODY_BYTES` | `52428800` | Max HTTP JSON request body size in bytes (50 MiB) |
-| `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload size in bytes (10 MiB) |
+| `MAX_REQUEST_BODY_BYTES` | `52428800` | Max HTTP JSON body size (50 MiB) |
+| `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload (10 MiB) |
 | `IMAGE_FETCH_TIMEOUT_MS` | `10000` | Remote image fetch timeout |
 | `ALLOW_PRIVATE_IMAGE_URLS` | `false` | Allow private/loopback image URLs (SSRF guard toggle) |
-| `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` response headers (`X-Agy-Ignored-Params` is always emitted when applicable) |
+| `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` (`X-Agy-Ignored-Params` is always emitted when applicable) |
 | `DEFAULT_THOUGHT_LEVEL` | `medium` | Default reasoning level when omitted (`low`/`medium`/`high`/`xhigh`) |
 | `MODEL_PREFIX_TO_STRIP` | `antigravity/` | Optional provider prefix stripped from model IDs |
 | `MODELS_DEV_CATALOG_ENABLED` | `true` | Enable `models.dev` metadata enrichment |
-| `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | URL for `models.dev` catalog JSON |
-| `MODELS_DEV_CATALOG_TIMEOUT_MS` | `5000` | Timeout in ms for fetching `models.dev` catalog |
-| `MODELS_DEV_CATALOG_TTL_MS` | `3600000` | Cache TTL in ms for `models.dev` catalog (1h) |
-| `ANTHROPIC_MODEL_ALIASES` | `{}` | JSON map of Anthropic-style model aliases → AGY model IDs |
+| `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | `models.dev` catalog JSON URL |
+| `MODELS_DEV_CATALOG_TIMEOUT_MS` | `5000` | Catalog fetch timeout |
+| `MODELS_DEV_CATALOG_TTL_MS` | `3600000` | Catalog cache TTL (1h) |
+| `ANTHROPIC_MODEL_ALIASES` | `{}` | JSON map of Anthropic model aliases → AGY model IDs |
 | `LOG_LEVEL` | `info` | Pino log level |
+| `SESSION_REUSE_ENABLED` | `true` | Enable prefix-proven `session/resume`; `false` restores the cold-replay baseline |
+| `SESSION_RESUME_TIMEOUT_MS` | `5000` | Hard timeout for one `session/resume` round-trip |
+| `SESSION_INDEX_MAX_ENTRIES` | `64` | Max resumable sessions in the bounded index |
+| `SESSION_INDEX_MAX_BYTES` | `8388608` | Max fingerprint bytes in the resume index (8 MiB) |
+| `SESSION_RESUME_MIN_DELTA_MESSAGES` | `1` | Minimum new trailing messages before resuming |
+| `EXPOSE_METRICS_ENDPOINT` | `true` | Expose `GET /metrics` JSON counters |
 
-### 4. Build & Run
+### 4. Run
 
 ```bash
-# Development (watch mode; env must be exported or loaded via the tsx --env-file form above)
-pnpm run dev
-
-# Production build & start (load env explicitly)
-pnpm run build
-node --env-file=.env dist/index.js
+pnpm run dev            # watch mode (env must be loaded, see above)
+pnpm run build && pnpm run start   # compile + run dist/
 ```
 
-#### Production Deployment (PM2 + Bun)
+#### Production daemon (PM2 + Bun)
 
-Build `dist/` first, then start the daemon with `bun` as the PM2 interpreter (ensure environment variables from `.env` are exported or loaded in your shell/process environment):
+Build `dist/` first, then start with `bun` as the PM2 interpreter. Environment must already be exported or loaded:
 
 ```bash
 pnpm run build && pm2 start dist/index.js --interpreter bun --name agy-gateway
@@ -136,17 +146,21 @@ pnpm run build && pm2 start dist/index.js --interpreter bun --name agy-gateway
 
 ### 5. Smoke Test
 
+Model ids are live — read them from `GET /v1/models` rather than hardcoding.
+
 ```bash
 curl -s http://127.0.0.1:8787/healthz
+curl -s http://127.0.0.1:8787/v1/models
+curl -s http://127.0.0.1:8787/metrics
 
 curl -s http://127.0.0.1:8787/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"gemini-4-hydrogen-low","messages":[{"role":"user","content":"Say hi"}]}'
+  -d '{"model":"<id-from-/v1/models>","messages":[{"role":"user","content":"Say hi"}]}'
 
 curl -s http://127.0.0.1:8787/v1/messages \
   -H "Content-Type: application/json" \
   -H "anthropic-version: 2023-06-01" \
-  -d '{"model":"gemini-4-hydrogen-low","max_tokens":64,"messages":[{"role":"user","content":"Say hi"}]}'
+  -d '{"model":"<id-from-/v1/models>","max_tokens":64,"messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
 If `GATEWAY_API_KEY` is set, add `-H "Authorization: Bearer $GATEWAY_API_KEY"` (or `-H "x-api-key: $GATEWAY_API_KEY"`).
@@ -155,39 +169,41 @@ If `GATEWAY_API_KEY` is set, add `-H "Authorization: Bearer $GATEWAY_API_KEY"` (
 
 ```bash
 pnpm run typecheck          # TypeScript strict check
-pnpm run lint               # Biome lint & format check
-pnpm run test               # Unit + integration suite (fake ACP agent, no model tokens)
-pnpm run test:e2e           # All live E2E suites (e2e/openai + e2e/anthropic)
-pnpm run test:e2e:openai    # OpenAI live E2E suite (e2e/openai/)
-pnpm run test:e2e:anthropic # Anthropic live E2E suite (e2e/anthropic/)
+pnpm run lint               # Biome lint & format
+pnpm run test               # Unit + integration (fake ACP agent, zero model tokens)
+pnpm run test:e2e           # All live E2E suites
+pnpm run test:e2e:openai    # Live OpenAI suite
+pnpm run test:e2e:anthropic # Live Anthropic suite
 ```
 
-`pnpm run test:e2e*` requires a valid `.env` and an authenticated `agy`. Each file starts `pnpm run dev` on an ephemeral port and cleans up processes. Both `e2e/openai/` and `e2e/anthropic/` mirror 6 scenarios (models listing, non-stream, stream with system prompt, parallel tools, multi-turn recall, and a Hono CRUD scaffold in `/tmp/hono_test`) using token-efficient low variants.
+`pnpm run test:e2e*` requires an authenticated `agy`. Each file launches `pnpm run dev` on an ephemeral port, pulls `.env`, forces debug headers on for route assertions, and tears down the process group. Seven mirrored scenarios per API (`e2e/openai/`, `e2e/anthropic/`): **A** model listing, **B** non-stream, **C** stream + system prompt, **D** parallel tools, **E** multi-turn recall, **F** Hono CRUD scaffold, **G** compaction & warm reuse.
 
 ### 7. CI/CD
 
-- **CI (`.github/workflows/ci.yml`):** Runs on `pull_request` and `push` to `main` on `shukoilab/agy-gateway` using Node.js 24 and `pnpm --frozen-lockfile`. Executes `typecheck`, `lint`, and `test` (unit + integration with the fake ACP agent). E2E tests are excluded from CI to avoid consuming live Antigravity quota.
-- **Release (`.github/workflows/release.yml`):** Runs on `push` to `main` (and `workflow_dispatch`) only on `shukoilab/agy-gateway`. After `typecheck`, `lint`, and `test` pass, it bumps the patch version in `package.json`, commits as `github-actions[bot]`, tags `vX.Y.Z`, and creates a GitHub Release using `GITHUB_TOKEN`. Commits prefixed with `chore(release):` are skipped to prevent loops.
+- **CI** (`.github/workflows/ci.yml`): `pull_request` and `push` to `main` on `shukoilab/agy-gateway`, Node.js 24, `pnpm --frozen-lockfile`; runs `typecheck`, `lint`, `test`. E2E is excluded from CI to avoid live quota use.
+- **Release** (`.github/workflows/release.yml`): on `push` to `main` and `workflow_dispatch`, after the same checks pass: bumps the patch version, commits as `github-actions[bot]`, tags `vX.Y.Z`, creates a GitHub Release. `chore(release):` commits are skipped to prevent loops.
 
 ## Project Structure
 
 ```
 src/
   config.ts            Zod-validated env configuration
-  index.ts             Startup, graceful shutdown
-  acp/                 Worker lifecycle, pool, model registry, permission gate
-  canonical/           Hashing, normalization, transcript flattening
-  http/                Server, routes (OpenAI, Anthropic, models, health), streaming, transforms
+  index.ts             Startup, graceful shutdown, exit hook wiring
+  acp/                 Worker lifecycle & pool, model registry, models.dev catalog, permission gate
+  canonical/           Normalization, hashing/fingerprints, transcript flattening, resumable-session index
+  http/                Server, routes, SSE writers, stream guard, metrics
   mcp/                 Loopback Reverse-MCP bridge and server
   types/               OpenAI, Anthropic, and canonical schemas
-  utils/               Logger (redaction) and SSRF guard
-tests/                 Unit + integration tests (fake ACP agent)
+  utils/               Logger (redaction), SSRF guard, crypto
+tests/                 Unit + integration (fake ACP agent)
 e2e/
-  helper.ts            Shared dev-server launcher & cleanup harness
-  openai/              Live OpenAI E2E scenarios (A–F)
-  anthropic/           Live Anthropic E2E scenarios (A–F)
-docs/                  PRD and ACP wire reference
+  helper.ts            Dev-server launcher, env loading, process-group cleanup
+  openai/              Live OpenAI scenarios (A–G)
+  anthropic/           Live Anthropic scenarios (A–G)
+docs/                  Design baseline (prd.md) and ACP wire reference (zed_agy_acp.md)
 ```
+
+`docs/prd.md` records the original Pattern C design baseline; this README is the authoritative description of current behaviour.
 
 ## Security & Governance
 
@@ -199,8 +215,8 @@ docs/                  PRD and ACP wire reference
 
 ## Disclaimer
 
-This project is an independent, experimental research effort. It is not affiliated with, endorsed by, sponsored by, or otherwise connected to Google, Antigravity, Zed Industries, OpenAI, Anthropic, or any other company, product, or service mentioned in this repository. All names and trademarks belong to their respective owners.
+Independent, experimental research effort. Not affiliated with, endorsed by, sponsored by, or otherwise connected to Google, Antigravity, Zed Industries, OpenAI, Anthropic, or any other company, product, or service mentioned in this repository. All names and trademarks belong to their respective owners.
 
-The software is provided "as is", without warranty of any kind, express or implied. By using it, you accept full responsibility for your own use, configuration, and deployment. You are solely responsible for complying with any applicable terms of service, licenses, and laws in your jurisdiction. The maintainers assume no liability for any damage, loss, misuse, or legal consequence arising from the use of this project.
+Provided "as is", without warranty of any kind, express or implied. By using it you accept full responsibility for your own use, configuration, and deployment, and for complying with any applicable terms of service, licenses, and laws in your jurisdiction. The maintainers assume no liability for any damage, loss, misuse, or legal consequence arising from use of this project.
 
-This repository is intended for research, experimentation, and interoperability testing only.
+Intended for research, experimentation, and interoperability testing only.

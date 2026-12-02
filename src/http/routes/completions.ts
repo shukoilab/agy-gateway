@@ -7,10 +7,16 @@ import type { AgyWorker, PromptOutcome } from "../../acp/worker.js";
 import {
   buildColdPromptBlocks,
   buildFramedSystemPrompt,
+  buildResumeDeltaBlocks,
   buildUserContentBlocks,
 } from "../../canonical/flatten.js";
-import { canonicalizeArguments, computePrefixHash } from "../../canonical/hash.js";
+import {
+  canonicalizeArguments,
+  computePrefixHash,
+  fingerprintMessage,
+} from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
+import { SessionIndex } from "../../canonical/session-index.js";
 import type { GatewayConfig } from "../../config.js";
 import type { ReverseMcpBridge } from "../../mcp/bridge.js";
 import type { LoopbackMcpServer } from "../../mcp/server.js";
@@ -20,6 +26,7 @@ import {
   type FinishReason,
   type OpenAIToolCall,
 } from "../../types/openai.js";
+import { classifyResumeFailure, type MetricsRegistry } from "../metrics.js";
 import { mapAcpUsageToOpenAI, SseWriter } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
 
@@ -36,6 +43,7 @@ export interface CompletionDeps {
   bridge: ReverseMcpBridge;
   mcpServer: LoopbackMcpServer;
   modelRegistry: ModelRegistry;
+  metrics: MetricsRegistry;
 }
 
 function stripJsonCodeFence(text: string): string {
@@ -65,7 +73,7 @@ export async function handleChatCompletions(
   signal: AbortSignal,
   deps: CompletionDeps,
 ): Promise<void> {
-  const { config, logger, pool, bridge, mcpServer, modelRegistry } = deps;
+  const { config, logger, pool, bridge, mcpServer, modelRegistry, metrics } = deps;
   const parsedReq = chatCompletionRequestSchema.safeParse(rawBody);
   if (!parsedReq.success) {
     throw new RequestValidationError(
@@ -137,6 +145,62 @@ export async function handleChatCompletions(
       route = "warm_hit";
       worker = warm;
     }
+  }
+
+  // Route 2b: prefix-proven session resume. Only after warm-hash miss and only for a `user` turn.
+  let resumeDeltaStart = 0;
+  const wantsResume =
+    !worker &&
+    trailingTools.length === 0 &&
+    icr.messages[icr.messages.length - 1]?.role === "user" &&
+    config.SESSION_REUSE_ENABLED;
+  const bucketKey = wantsResume ? SessionIndex.bucketKey(icr.configHash, icr.fingerprints) : null;
+  const resumeUseMcp = icr.tools.length > 0 && icr.toolChoice !== "none";
+  // Peek before claiming a worker: a cold request must not pay a spawn it will immediately destroy.
+  const resumable =
+    bucketKey !== null && pool.hasResumableSession(bucketKey, icr.fingerprints, resumeUseMcp);
+  const resumeWorker = resumable ? await pool.claimStandbyOrSpawn() : null;
+  const stored =
+    resumeWorker && bucketKey && pool.canResume(resumeWorker)
+      ? await pool.claimResumableSession(bucketKey, icr.fingerprints, resumeUseMcp)
+      : null;
+
+  if (resumeWorker && bucketKey && stored) {
+    route = "session_resume";
+    resumeDeltaStart = stored.fingerprints.length;
+    worker = resumeWorker;
+    worker.configHash = icr.configHash;
+
+    const useMcp = icr.tools.length > 0 && icr.toolChoice !== "none";
+    if (useMcp) {
+      bridge.registerWorker(worker.id, worker.secret, icr.tools, {
+        parallelToolCalls: icr.parallelToolCalls,
+        batchWindowMs: config.TOOL_BATCH_WINDOW_MS,
+        suspendedTimeoutMs: config.SUSPENDED_TOOL_TIMEOUT_MS,
+      });
+    }
+
+    metrics.recordResumeAttempt();
+    try {
+      await worker.resumeSession({
+        mcpUrl: useMcp ? mcpServer.getWorkerUrl(worker.id, worker.secret) : null,
+        model: icr.model,
+        thoughtLevel: icr.thoughtLevel,
+        sessionId: stored.sessionId,
+        timeoutMs: config.SESSION_RESUME_TIMEOUT_MS,
+      });
+      metrics.recordResumeSuccess();
+    } catch (err) {
+      // Stale sid after a daemon restart, timeout, or capability race: fall through to cold replay.
+      metrics.recordResumeFailure(classifyResumeFailure(err));
+      reqLog.debug({ err, sessionId: stored.sessionId }, "Session resume failed; cold fallback");
+      await pool.destroyWorker(worker);
+      worker = null;
+      resumeDeltaStart = 0;
+    }
+  } else if (resumeWorker) {
+    // Claimed a standby but cannot resume: destroy it unused so the pool stays balanced.
+    await pool.destroyWorker(resumeWorker);
   }
 
   if (!worker) {
@@ -268,6 +332,8 @@ export async function handleChatCompletions(
         { role: "user" }
       >;
       promptPromise = activeWorker.sendPrompt(buildUserContentBlocks(lastMsg));
+    } else if (route === "session_resume") {
+      promptPromise = activeWorker.sendPrompt(buildResumeDeltaBlocks(icr, resumeDeltaStart));
     } else if (route === "cold_fallback") {
       promptPromise = activeWorker.sendPrompt(buildColdPromptBlocks(icr));
     }
@@ -308,6 +374,12 @@ export async function handleChatCompletions(
     if (aborted) return;
 
     const usage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
+    metrics.recordRoute(route);
+    metrics.recordUsage(
+      turnResult.outcome?.usage?.inputTokens ?? 0,
+      turnResult.outcome?.usage?.cachedReadTokens ?? 0,
+      usage.completion_tokens,
+    );
 
     if (sse) {
       if (turnResult.toolCalls && turnResult.toolCalls.length > 0) {
@@ -373,6 +445,8 @@ export async function handleChatCompletions(
         activeWorker.contextSize > 0 &&
         activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD
       ) {
+        // Compaction rewrites upstream context: the stored prefix no longer describes it.
+        pool.forgetResumableSession(activeWorker.sessionId);
         activeWorker.state = "COMPACTING";
         void activeWorker.compact().then((ok) => {
           if (ok) {
@@ -383,6 +457,20 @@ export async function handleChatCompletions(
         });
       } else {
         pool.promoteToIdle(activeWorker, committedHash);
+        // Only index sessions the agent can actually resume; otherwise every later turn would
+        // spawn a worker only to find it cannot resume and destroy it again.
+        if (bucketKey && activeWorker.sessionId && pool.canResume(activeWorker)) {
+          pool.registerResumableSession(
+            bucketKey,
+            activeWorker.sessionId,
+            [...icr.fingerprints, fingerprintMessage(assistantMsg)],
+            {
+              model: icr.model,
+              thoughtLevel: icr.thoughtLevel,
+              useMcp: icr.tools.length > 0 && icr.toolChoice !== "none",
+            },
+          );
+        }
       }
     }
   } catch (err) {

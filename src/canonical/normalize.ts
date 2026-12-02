@@ -8,7 +8,13 @@ import type {
 } from "../types/canonical.js";
 import type { ChatCompletionRequest, ToolDefinition } from "../types/openai.js";
 import { assertSafeRemoteUrl } from "../utils/ssrf.js";
-import { canonicalizeArguments, computeConfigHash, computePrefixHash, sha256Hex } from "./hash.js";
+import {
+  canonicalizeArguments,
+  computeConfigHash,
+  computePrefixHash,
+  fingerprintMessages,
+  sha256Hex,
+} from "./hash.js";
 
 /**
  * @purpose OpenAI ChatCompletionRequest -> InternalCanonicalRequest (ICR) normalizer.
@@ -303,7 +309,6 @@ export async function normalizeRequest(
     responseFormat,
   });
   const parentHash = computePrefixHash(configHash, canonicalMessages.slice(0, -1));
-  const fullHash = computePrefixHash(configHash, canonicalMessages);
 
   return {
     model,
@@ -321,6 +326,6 @@ export async function normalizeRequest(
     ignoredParams,
     configHash,
     parentHash,
-    fullHash,
+    fingerprints: fingerprintMessages(canonicalMessages),
   };
 }

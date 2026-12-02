@@ -56,6 +56,18 @@ const envSchema = z
         const parsed: unknown = JSON.parse(raw);
         return z.record(z.string(), z.string()).parse(parsed);
       }),
+    SESSION_REUSE_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    SESSION_RESUME_TIMEOUT_MS: z.coerce.number().int().min(500).default(5000),
+    SESSION_INDEX_MAX_ENTRIES: z.coerce.number().int().min(1).max(1024).default(64),
+    SESSION_INDEX_MAX_BYTES: z.coerce.number().int().min(65536).default(8_388_608),
+    SESSION_RESUME_MIN_DELTA_MESSAGES: z.coerce.number().int().min(0).max(64).default(1),
+    EXPOSE_METRICS_ENDPOINT: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
