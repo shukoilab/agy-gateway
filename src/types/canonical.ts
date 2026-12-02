@@ -61,7 +61,6 @@ export interface InternalCanonicalRequest {
   includeUsage: boolean;
   ignoredParams: string[];
   configHash: string;
-  parentHash: string;
   /**
    * Per-message identity fingerprints (`f64[i]` = SHA-256 of canonical message `i`).
    * Used by the session-resume index to prove a stored conversation is a strict prefix

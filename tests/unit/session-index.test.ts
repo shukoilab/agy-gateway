@@ -25,6 +25,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -43,6 +44,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -61,6 +63,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -77,6 +80,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -119,6 +123,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -195,6 +200,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -215,6 +221,7 @@ describe("SessionIndex prefix proof", () => {
     const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
     idx.register(bucket, {
       sessionId: "s1",
+      workerId: null,
       model: "m",
       thoughtLevel: "medium",
       useMcp: false,
@@ -225,5 +232,67 @@ describe("SessionIndex prefix proof", () => {
     idx.remove("s1");
     expect(idx.stats().sessions).toBe(0);
     expect(idx.take(bucket, fp("m0", "m1"), false)).toBeNull();
+  });
+  it("reuses a live worker in place without a delta requirement", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      workerId: "w1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0", "m1"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    // Live-continuation claim (`requireDelta: false`) accepts the worker's own head.
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false)?.workerId).toBe("w1");
+    // Resume claim keeps the min-delta guard: replaying zero new messages is pointless.
+    expect(idx.peek(bucket, fp("m0", "m1"), false, true)).toBeNull();
+    // The next user turn is still a strict prefix match for both.
+    expect(idx.take(bucket, fp("m0", "m1", "m2"), false, false)?.sessionId).toBe("s1");
+  });
+
+  it("keeps a reaped session claimable after its worker detaches", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    idx.register(bucket, {
+      sessionId: "s1",
+      workerId: "w1",
+      model: "m",
+      thoughtLevel: "medium",
+      useMcp: false,
+      fingerprints: fp("m0"),
+      bytes: 0,
+      lastUsedAt: 0,
+    });
+
+    idx.detachWorker("s1");
+    expect(idx.peek(bucket, fp("m0", "m1"), false, false)?.workerId).toBeNull();
+    // Resume still proves the prefix even though no live worker exists.
+    expect(idx.take(bucket, fp("m0", "m1"), false, true)?.sessionId).toBe("s1");
+  });
+
+  it("serves the longest prefix when several stored lengths match", () => {
+    const idx = index();
+    const bucket = SessionIndex.bucketKey("cfg", fp("m0")) as string;
+    for (const [sid, len] of [
+      ["s-short", 1],
+      ["s-long", 2],
+    ] as const) {
+      idx.register(bucket, {
+        sessionId: sid,
+        workerId: null,
+        model: "m",
+        thoughtLevel: "medium",
+        useMcp: false,
+        fingerprints: fp(...Array.from({ length: len }, (_, i) => `m${i}`)),
+        bytes: 0,
+        lastUsedAt: 0,
+      });
+    }
+    expect(idx.take(bucket, fp("m0", "m1", "m2"), false, false)?.sessionId).toBe("s-long");
   });
 });

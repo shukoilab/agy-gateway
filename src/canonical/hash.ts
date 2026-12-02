@@ -88,7 +88,11 @@ function toHashableMessage(msg: CanonicalMessage): unknown {
   if (msg.role === "assistant") {
     return {
       role: "assistant",
-      text: msg.text,
+      // Assistant text is deliberately excluded: clients rewrite what they echo back (OpenCode and
+      // the DCP plugin append `@N@` anchors, others trim or re-render), so hashing it made every
+      // warm/resume lookup miss while the upstream ACP session still held the original text.
+      // The upstream session is authoritative for assistant turns; only request-side content
+      // (user/system/tool + tool-call identity) may prove conversation identity.
       // `arguments` is already canonical at ingest (normalize.ts); re-canonicalizing here cost a
       // second JSON.parse + deep sort per tool call per request. Kept idempotent-safe instead.
       toolCalls: msg.toolCalls.map((tc: CanonicalToolCall) => ({

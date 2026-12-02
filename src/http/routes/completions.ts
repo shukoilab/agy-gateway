@@ -10,13 +10,9 @@ import {
   buildResumeDeltaBlocks,
   buildUserContentBlocks,
 } from "../../canonical/flatten.js";
-import {
-  canonicalizeArguments,
-  computePrefixHash,
-  fingerprintMessage,
-} from "../../canonical/hash.js";
+import { canonicalizeArguments, fingerprintMessage } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
-import { SessionIndex } from "../../canonical/session-index.js";
+import { SessionIndex, type StoredSession } from "../../canonical/session-index.js";
 import type { GatewayConfig } from "../../config.js";
 import type { ReverseMcpBridge } from "../../mcp/bridge.js";
 import type { LoopbackMcpServer } from "../../mcp/server.js";
@@ -135,35 +131,50 @@ export async function handleChatCompletions(
     }
   }
 
-  if (
-    !worker &&
-    trailingTools.length === 0 &&
-    icr.messages[icr.messages.length - 1]?.role === "user"
-  ) {
-    const warm = pool.acquireWarmWorker(icr.parentHash);
-    if (warm) {
-      route = "warm_hit";
-      worker = warm;
-    }
-  }
-
-  // Route 2b: prefix-proven session resume. Only after warm-hash miss and only for a `user` turn.
+  // Route 2/2b: prefix-proven session reuse. One index serves both a live worker continuing in place
+  // (`warm_hit`, no handshake) and a torn-down session replay (`session_resume`), so a follow-up turn
+  // can never miss just because the client re-rendered what it echoed back.
   let resumeDeltaStart = 0;
-  const wantsResume =
+  const reuseEligible =
     !worker &&
     trailingTools.length === 0 &&
     icr.messages[icr.messages.length - 1]?.role === "user" &&
     config.SESSION_REUSE_ENABLED;
-  const bucketKey = wantsResume ? SessionIndex.bucketKey(icr.configHash, icr.fingerprints) : null;
-  const resumeUseMcp = icr.tools.length > 0 && icr.toolChoice !== "none";
-  // Peek before claiming a worker: a cold request must not pay a spawn it will immediately destroy.
-  const resumable =
-    bucketKey !== null && pool.hasResumableSession(bucketKey, icr.fingerprints, resumeUseMcp);
-  const resumeWorker = resumable ? await pool.claimStandbyOrSpawn() : null;
-  const stored =
-    resumeWorker && bucketKey && pool.canResume(resumeWorker)
-      ? await pool.claimResumableSession(bucketKey, icr.fingerprints, resumeUseMcp)
+  // Always computed: post-turn indexing must work for tool turns too, even though claiming is
+  // restricted to plain user turns above.
+  const bucketKey = SessionIndex.bucketKey(icr.configHash, icr.fingerprints);
+  const reuseUseMcp = icr.tools.length > 0 && icr.toolChoice !== "none";
+  // Live head first (cheapest), then a torn-down session that still proves a strict prefix.
+  const liveClaim =
+    reuseEligible &&
+    bucketKey !== null &&
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
+      ? pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, false)
       : null;
+
+  if (liveClaim?.liveWorker && bucketKey) {
+    route = "warm_hit";
+    worker = liveClaim.liveWorker;
+    worker.state = "GENERATING";
+    worker.lastUsedAt = Date.now();
+    worker.configHash = icr.configHash;
+  }
+
+  // Peek before claiming a worker: a cold request must not pay a spawn it will immediately destroy.
+  let stored: StoredSession | null = null;
+  let resumeWorker: AgyWorker | null = null;
+  if (
+    reuseEligible &&
+    !worker &&
+    bucketKey &&
+    pool.hasReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)
+  ) {
+    resumeWorker = await pool.claimStandbyOrSpawn();
+    if (pool.canResume(resumeWorker)) {
+      stored =
+        pool.claimReusableSession(bucketKey, icr.fingerprints, reuseUseMcp, true)?.stored ?? null;
+    }
+  }
 
   if (resumeWorker && bucketKey && stored) {
     route = "session_resume";
@@ -439,7 +450,6 @@ export async function handleChatCompletions(
           arguments: canonicalizeArguments(tc.function.arguments),
         })),
       };
-      const committedHash = computePrefixHash(icr.configHash, [...icr.messages, assistantMsg]);
 
       if (
         activeWorker.contextSize > 0 &&
@@ -450,17 +460,19 @@ export async function handleChatCompletions(
         activeWorker.state = "COMPACTING";
         void activeWorker.compact().then((ok) => {
           if (ok) {
-            pool.promoteToIdle(activeWorker, committedHash);
+            activeWorker.state = "IDLE";
+            activeWorker.lastUsedAt = Date.now();
           } else {
             void pool.destroyWorker(activeWorker);
           }
         });
       } else {
-        pool.promoteToIdle(activeWorker, committedHash);
-        // Only index sessions the agent can actually resume; otherwise every later turn would
-        // spawn a worker only to find it cannot resume and destroy it again.
-        if (bucketKey && activeWorker.sessionId && pool.canResume(activeWorker)) {
-          pool.registerResumableSession(
+        activeWorker.state = "IDLE";
+        activeWorker.lastUsedAt = Date.now();
+        // The live worker serves the next turn in place, so indexing it needs no resume capability;
+        // only the resume path is gated on the agent advertising `sessionCapabilities.resume`.
+        if (bucketKey && activeWorker.sessionId) {
+          pool.registerReusableSession(
             bucketKey,
             activeWorker.sessionId,
             [...icr.fingerprints, fingerprintMessage(assistantMsg)],
@@ -468,6 +480,7 @@ export async function handleChatCompletions(
               model: icr.model,
               thoughtLevel: icr.thoughtLevel,
               useMcp: icr.tools.length > 0 && icr.toolChoice !== "none",
+              workerId: activeWorker.id,
             },
           );
         }

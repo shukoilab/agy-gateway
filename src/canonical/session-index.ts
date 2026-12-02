@@ -14,6 +14,11 @@ import type { GatewayConfig } from "../config.js";
 
 export interface StoredSession {
   sessionId: string;
+  /**
+   * Live worker currently driving this session, or `null` once its process is gone. A live worker
+   * can answer the next turn in place (no resume handshake); a dead one needs `session/resume`.
+   */
+  workerId: string | null;
   model: string;
   thoughtLevel: string;
   /**
@@ -120,22 +125,28 @@ export class SessionIndex {
 
   /**
    * @purpose Read-only lookup of the entry `take()` would claim, without consuming it.
-   * @rationale The caller must not pay for a worker spawn when no session can be resumed, and it also
-   *   needs the session id to evict a stale warm holder first. Never authoritative — `take()`
+   * @rationale The caller must not pay for a worker spawn when no session can be reused, and it also
+   *   needs the session id to evict a stale holder first. Never authoritative — `take()`
    *   re-verifies atomically and is the only operation that grants ownership.
    * @param bucketKey Key from `bucketKey()`.
    * @param fingerprints Fingerprints of the incoming request.
    * @param useMcp Whether the incoming request needs the reverse-MCP bridge.
    * @returns The best matching entry (live reference), or `null` when none matches.
    */
-  public peek(bucketKey: string, fingerprints: string[], useMcp: boolean): StoredSession | null {
-    return this.findBest(bucketKey, fingerprints, useMcp);
+  public peek(
+    bucketKey: string,
+    fingerprints: string[],
+    useMcp: boolean,
+    requireDelta = true,
+  ): StoredSession | null {
+    return this.findBest(bucketKey, fingerprints, useMcp, requireDelta);
   }
 
   private findBest(
     bucketKey: string,
     fingerprints: string[],
     useMcp: boolean,
+    requireDelta: boolean,
   ): StoredSession | null {
     const bucket = this.buckets.get(bucketKey);
     if (!bucket) return null;
@@ -143,10 +154,12 @@ export class SessionIndex {
     for (const entry of bucket.byLength.values()) {
       if (entry.useMcp !== useMcp) continue;
       if (!isPrefixOf(entry.fingerprints, fingerprints)) continue;
-      // Never resume with a delta below the configured minimum.
+      // Never resume with a delta below the configured minimum. A live worker continuing in place is
+      // exempt: it holds the exact same history, so even a single new message is a valid continuation.
       if (
+        requireDelta &&
         fingerprints.length - entry.fingerprints.length <
-        this.config.SESSION_RESUME_MIN_DELTA_MESSAGES
+          this.config.SESSION_RESUME_MIN_DELTA_MESSAGES
       ) {
         continue;
       }
@@ -165,14 +178,32 @@ export class SessionIndex {
    *   session would leave the agent unable to call the requested tools.
    * @invariants Mutating: the returned session can never be handed out twice.
    */
-  public take(bucketKey: string, fingerprints: string[], useMcp: boolean): StoredSession | null {
-    const best = this.findBest(bucketKey, fingerprints, useMcp);
+  public take(
+    bucketKey: string,
+    fingerprints: string[],
+    useMcp: boolean,
+    requireDelta = true,
+  ): StoredSession | null {
+    const best = this.findBest(bucketKey, fingerprints, useMcp, requireDelta);
     if (!best) return null;
 
     const sid = best.sessionId;
     const taken: StoredSession = { ...best, lastUsedAt: Date.now() };
     this.remove(sid);
     return taken;
+  }
+
+  /**
+   * @purpose Mark a session as no longer owned by a live worker, keeping it resumable.
+   * @rationale A cleanly reaped session survives its process (`session/close` keeps the server-side
+   *   index), so the entry must stay claimable through `session/resume` instead of being discarded.
+   * @param sessionId ACP session id.
+   * @invariants `take()` and `peek()` keep working; only `workerId` changes.
+   */
+  public detachWorker(sessionId: string | null): void {
+    if (!sessionId) return;
+    const entry = this.bySessionId.get(sessionId);
+    if (entry) entry.workerId = null;
   }
 
   /**

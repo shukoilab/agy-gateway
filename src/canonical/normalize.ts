@@ -11,7 +11,6 @@ import { assertSafeRemoteUrl } from "../utils/ssrf.js";
 import {
   canonicalizeArguments,
   computeConfigHash,
-  computePrefixHash,
   fingerprintMessages,
   sha256Hex,
 } from "./hash.js";
@@ -308,8 +307,6 @@ export async function normalizeRequest(
     toolChoice,
     responseFormat,
   });
-  const parentHash = computePrefixHash(configHash, canonicalMessages.slice(0, -1));
-
   return {
     model,
     thoughtLevel,
@@ -325,7 +322,6 @@ export async function normalizeRequest(
     includeUsage: req.stream_options?.include_usage ?? false,
     ignoredParams,
     configHash,
-    parentHash,
     fingerprints: fingerprintMessages(canonicalMessages),
   };
 }

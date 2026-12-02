@@ -148,7 +148,6 @@ export class AgyWorker {
   public state: WorkerState = "NONE";
   public sessionId: string | null = null;
   public configHash: string | null = null;
-  public committedHash: string | null = null;
   public expectedToolCallIds: string[] = [];
   public activePromptPromise: Promise<PromptOutcome> | null = null;
   public lastUsedAt = Date.now();
