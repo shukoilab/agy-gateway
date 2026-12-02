@@ -108,6 +108,10 @@ node --env-file=.env dist/index.js
 | `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` response headers (`X-Agy-Ignored-Params` is always emitted when applicable) |
 | `DEFAULT_THOUGHT_LEVEL` | `medium` | Default reasoning level when omitted (`low`/`medium`/`high`/`xhigh`) |
 | `MODEL_PREFIX_TO_STRIP` | `antigravity/` | Optional provider prefix stripped from model IDs |
+| `MODELS_DEV_CATALOG_ENABLED` | `true` | Enable `models.dev` metadata enrichment |
+| `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | URL for `models.dev` catalog JSON |
+| `MODELS_DEV_CATALOG_TIMEOUT_MS` | `5000` | Timeout in ms for fetching `models.dev` catalog |
+| `MODELS_DEV_CATALOG_TTL_MS` | `3600000` | Cache TTL in ms for `models.dev` catalog (1h) |
 | `ANTHROPIC_MODEL_ALIASES` | `{}` | JSON map of Anthropic-style model aliases → AGY model IDs |
 | `LOG_LEVEL` | `info` | Pino log level |
 

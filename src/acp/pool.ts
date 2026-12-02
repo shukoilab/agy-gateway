@@ -55,6 +55,17 @@ export class WorkerPool {
       // Best-effort read-only enforcement on sandbox directory
     }
     this.replenishStandby();
+    if (this.initializingStandby.size > 0) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.initializingStandby]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, this.config.MODELS_DEV_CATALOG_TIMEOUT_MS);
+          timer.unref();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
     this.reaperTimer = setInterval(() => {
       void this.reapExpiredIdle();
     }, 30_000);

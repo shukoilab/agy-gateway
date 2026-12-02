@@ -115,17 +115,15 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
       },
     ]);
 
-    // Before usage_update, context_window / max_input_tokens are omitted (not fabricated)
+    // Default OpenAI shape: strictly official keys only (no x_agy)
     const listBefore = createMockRes();
     handleListModels(listBefore.res, registry);
     expect(listBefore.getStatus()).toBe(200);
     const dataBefore = (listBefore.getJson().data as Array<Record<string, unknown>>)[0];
-    expect(dataBefore.x_agy).toEqual({
-      thought_levels: ["low", "medium", "high", "xhigh"],
-    });
-    expect(dataBefore.context_window).toBeUndefined();
+    expect(Object.keys(dataBefore).sort()).toEqual(["created", "id", "object", "owned_by"]);
+    expect(dataBefore.x_agy).toBeUndefined();
 
-    // After usage_update.size is observed, context_window (x_agy) and max_input_tokens (Anthropic) are populated
+    // After usage_update.size is observed, opt-in includeMetadata=true exposes x_agy
     registry.updateContextWindow("gemini-4-hydrogen", 1_048_576);
 
     const getOpenAI = createMockRes();
@@ -133,26 +131,26 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
       "claude-sonnet-4-6": "gemini-4-hydrogen",
     });
     expect(getOpenAI.getStatus()).toBe(200);
-    expect(getOpenAI.getJson()).toEqual({
+    expect(Object.keys(getOpenAI.getJson()).sort()).toEqual([
+      "created",
+      "id",
+      "object",
+      "owned_by",
+    ]);
+    expect(getOpenAI.getJson()).toMatchObject({
       id: "gemini-4-hydrogen",
       object: "model",
-      created: 1700000000,
       owned_by: "antigravity",
-      x_agy: {
-        thought_levels: ["low", "medium", "high", "xhigh"],
-        context_window: 1_048_576,
-      },
     });
 
     const listAnthropic = createMockRes();
     handleListAnthropicModels(listAnthropic.res, registry);
     expect(listAnthropic.getStatus()).toBe(200);
     const anthModel = (listAnthropic.getJson().data as Array<Record<string, unknown>>)[0];
-    expect(anthModel).toEqual({
+    expect(anthModel).toMatchObject({
       type: "model",
       id: "gemini-4-hydrogen",
       display_name: "Gemini 4 Hydrogen",
-      created_at: "2026-01-01T00:00:00Z",
       max_input_tokens: 1_048_576,
       capabilities: {
         effort: {

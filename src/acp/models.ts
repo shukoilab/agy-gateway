@@ -1,7 +1,8 @@
 import type { ThoughtLevel } from "../types/canonical.js";
+import type { CatalogModelMetadata, ModelsDevCatalog } from "./catalog.js";
 
 /**
- * @purpose Dynamic model & `thought_level` registry populated from live `agy acp` `configOptions`.
+ * @purpose Dynamic model & `thought_level` registry populated from live `agy acp` `configOptions` and enriched from `models.dev`.
  * @rationale Avoids hardcoding model IDs or thinking levels; clamps `reasoning_effort` to each model's live advertised values.
  * @invariants Thread-safe in single-threaded Node.js event loop; O(1) model lookup.
  */
@@ -12,6 +13,7 @@ export interface ModelDescriptor {
   description?: string;
   allowedThoughtLevels: ThoughtLevel[];
   contextWindow?: number;
+  catalog?: CatalogModelMetadata;
 }
 
 export interface RawConfigOption {
@@ -28,6 +30,26 @@ const KNOWN_THOUGHT_LEVELS = new Set<ThoughtLevel>(["low", "medium", "high", "xh
 
 export class ModelRegistry {
   private readonly models = new Map<string, ModelDescriptor>();
+  private catalog: ModelsDevCatalog | null = null;
+
+  public setCatalog(catalog: ModelsDevCatalog): void {
+    this.catalog = catalog;
+    this.enrichAllFromCatalog();
+  }
+
+  public getCatalog(): ModelsDevCatalog | null {
+    return this.catalog;
+  }
+
+  public enrichAllFromCatalog(): void {
+    if (!this.catalog) return;
+    for (const descriptor of this.models.values()) {
+      const match = this.catalog.lookup(descriptor.id);
+      if (match) {
+        descriptor.catalog = match;
+      }
+    }
+  }
 
   /**
    * @purpose Update registry from `configOptions` returned by `session/new` or `session/set_config_option`.
@@ -59,6 +81,7 @@ export class ModelRegistry {
           description: opt.description,
           allowedThoughtLevels: existing?.allowedThoughtLevels ?? thoughtLevels,
           contextWindow: existing?.contextWindow,
+          catalog: this.catalog?.lookup(id) ?? existing?.catalog,
         });
       }
       if (typeof modelOpt.currentValue === "string") {

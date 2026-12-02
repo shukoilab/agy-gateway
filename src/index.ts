@@ -1,3 +1,4 @@
+import { ModelsDevCatalog } from "./acp/catalog.js";
 import { ModelRegistry } from "./acp/models.js";
 import { WorkerPool } from "./acp/pool.js";
 import { loadConfig } from "./config.js";
@@ -14,6 +15,8 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL);
   const modelRegistry = new ModelRegistry();
+  const catalog = new ModelsDevCatalog(config, logger);
+  modelRegistry.setCatalog(catalog);
   const bridge = new ReverseMcpBridge();
   const mcpServer = new LoopbackMcpServer(bridge, logger);
   const pool = new WorkerPool(config, logger, modelRegistry, bridge);
@@ -27,7 +30,10 @@ async function main(): Promise<void> {
   });
 
   await mcpServer.start();
-  await pool.start();
+  await Promise.all([
+    pool.start(),
+    catalog.warmup().then(() => modelRegistry.enrichAllFromCatalog()),
+  ]);
   await httpServer.start();
 
   let shuttingDown = false;
@@ -35,6 +41,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, "Shutting down agy-gateway...");
+    catalog.close();
     await httpServer.stop();
     await pool.shutdown();
     await mcpServer.stop();

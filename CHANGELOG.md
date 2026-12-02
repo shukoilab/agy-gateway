@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.6] - 2026-12-02
+
+### Added
+- **Model Catalog:** Added `models.dev` catalog enrichment (`MODELS_DEV_CATALOG_*`) with startup warmup, single-flight fetch, bounded timeout, TTL cache, and stale-cache fallback.
+- **Model Endpoints:** `GET /v1/models` and `GET /v1/models/:id` now use an ACP-first flow: models advertised by `agy acp` are mapped to their `models.dev` entry and returned verbatim when matched; unmatched models fall back to the standard OpenAI `Model` / Anthropic `ModelInfo` schema.
+
+### Changed
+- **Startup:** The HTTP server now waits (bounded) for the initial ACP model-registry probe and catalog warmup before listening, so a cold first request returns complete model data.
+- **Configuration:** Documented `MODELS_DEV_CATALOG_ENABLED`, `MODELS_DEV_CATALOG_URL`, `MODELS_DEV_CATALOG_TIMEOUT_MS`, and `MODELS_DEV_CATALOG_TTL_MS` in `.env.example` and `README.md`.
+- **Compatibility:** Matched entries on `/v1/models` now use the `models.dev` object shape instead of the strict OpenAI/Anthropic model shape; clients that validate those schemas strictly may need the fallback behavior for unmatched models.
+
 ## [4.0.5] - 2026-12-02
 
 ### Added

@@ -42,6 +42,13 @@ const envSchema = z
       .transform((v) => v === "true"),
     DEFAULT_THOUGHT_LEVEL: z.enum(["low", "medium", "high", "xhigh"]).default("medium"),
     MODEL_PREFIX_TO_STRIP: z.string().default("antigravity/"),
+    MODELS_DEV_CATALOG_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    MODELS_DEV_CATALOG_URL: z.string().url().default("https://models.dev/api.json?type=all"),
+    MODELS_DEV_CATALOG_TIMEOUT_MS: z.coerce.number().int().min(500).default(5000),
+    MODELS_DEV_CATALOG_TTL_MS: z.coerce.number().int().min(1000).default(3_600_000),
     ANTHROPIC_MODEL_ALIASES: z
       .string()
       .default("{}")
