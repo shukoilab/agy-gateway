@@ -249,6 +249,36 @@ describe("AgyWorker compaction & suppressUpdates", () => {
       await worker.destroy();
     }
   });
+
+  it("reports failure when the agent answers /compact without summarizing", async () => {
+    // Verified against agy 1.5.21: `/compact` on a fresh or already-compact session resolves
+    // `end_turn` with a refusal message. A resolved prompt must never be reported as success.
+    const script = COMPACT_MOCK_ACP_SCRIPT.replace(
+      'text: "SUPPRESSED"',
+      'text: "Nothing to compact yet — this is the start of the conversation."',
+    );
+    process.env.COMPACT_MOCK_ACP_CODE = script;
+    const config = loadConfig({
+      ...process.env,
+      AGY_BIN_PATH: process.execPath,
+      AGY_BIN_ARGS: "-e eval(process.env.COMPACT_MOCK_ACP_CODE)",
+      SANDBOX_CWD: process.cwd(),
+    });
+    const worker = new AgyWorker(config, createSilentLogger(), new ModelRegistry());
+
+    try {
+      await worker.initialize();
+      await worker.createSession({
+        mcpUrl: null,
+        systemPrompt: "sys",
+        model: "gemini-4-hydrogen",
+        thoughtLevel: "medium",
+      });
+      await expect(worker.compact()).resolves.toBe(false);
+    } finally {
+      await worker.destroy();
+    }
+  });
 });
 
 describe("Anthropic usage mapping, canonicalizeArguments, and constantTimeEquals", () => {

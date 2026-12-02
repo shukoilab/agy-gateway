@@ -162,7 +162,6 @@ export class AgyWorker {
   private child: ChildProcessWithoutNullStreams | null = null;
   private ctx: acp.ClientContext | null = null;
   private activeSink: TurnEventSink | null = null;
-  private suppressUpdates = false;
   private currentModelId: string | null = null;
   private destroyPromise: Promise<void> | null = null;
 
@@ -319,17 +318,18 @@ export class AgyWorker {
       if (this.currentModelId) {
         this.modelRegistry.updateContextWindow(this.currentModelId, size);
       }
-      if (!this.suppressUpdates) {
-        this.activeSink?.onUsageUpdate?.(used, size);
-      }
+      // Compaction is threshold-driven; without this line the trigger is invisible in production.
+      this.logger.debug(
+        { used, size, ratio: size > 0 ? Number((used / size).toFixed(3)) : null },
+        "Context usage updated",
+      );
+      this.activeSink?.onUsageUpdate?.(used, size);
       return;
     }
     if (kind === "config_option_update") {
       this.modelRegistry.updateFromConfigOptions(update.configOptions);
       return;
     }
-    if (this.suppressUpdates) return;
-
     if (kind === "agent_thought_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
       if (content?.type === "text" && typeof content.text === "string") {
@@ -561,23 +561,56 @@ export class AgyWorker {
   }
 
   /**
-   * @purpose Run background `/compact` when context ratio exceeds COMPACTION_THRESHOLD.
+   * @purpose Run `/compact` when context ratio exceeds COMPACTION_THRESHOLD.
+   * @rationale `agy` answers `/compact` as a normal prompt turn (verified: it returns `end_turn`
+   *   with text like "Nothing to compact yet"), so a `true` session/prompt result does NOT mean the
+   *   history was summarized. Success is judged by the reply text, which is why the reply is captured
+   *   instead of discarded.
+   * @returns `true` only when the agent actually reported a compaction.
+   * @invariants A failed compaction leaves the session's context unchanged, so the caller must
+   *   destroy the worker rather than reuse a session whose prefix no longer describes it.
    */
   public async compact(): Promise<boolean> {
     if (!this.ctx || !this.sessionId || this.activePromptPromise !== null) return false;
     this.state = "COMPACTING";
-    this.suppressUpdates = true;
+    const reply: string[] = [];
+    // Routed to a capture sink rather than dropped: `/compact` answers as an ordinary assistant
+    // message and that text is the only evidence the agent actually summarized the history.
+    const previousSink = this.activeSink;
+    this.activeSink = {
+      onThoughtChunk: () => {},
+      onMessageChunk: (text) => reply.push(text),
+    };
     try {
-      await this.sendPrompt([{ type: "text", text: "/compact" }], this.config.COMPACT_TIMEOUT_MS);
+      const outcome = await this.sendPrompt(
+        [{ type: "text", text: "/compact" }],
+        this.config.COMPACT_TIMEOUT_MS,
+      );
+      const text = reply.join("").trim().toLowerCase();
+      // `agy` answers `/compact` as an ordinary turn (verified: it replies "Nothing to compact yet —
+      // this is the start of the conversation." on a fresh session), so a resolved `session/prompt`
+      // proves nothing. A real compaction produces summary text; a refusal names the empty case.
+      const compacted =
+        outcome.stopReason === "end_turn" &&
+        text.length > 0 &&
+        !/nothing to compact|nothing to summar|already compact|not enough (history|context|content)/.test(
+          text,
+        );
+      if (!compacted) {
+        this.logger.warn(
+          { replyChars: text.length, stopReason: outcome.stopReason },
+          "Compaction did not summarize the session",
+        );
+      }
       if (this.state === "COMPACTING") {
         this.state = "IDLE";
       }
-      return true;
+      return compacted;
     } catch (err) {
       this.logger.warn({ err }, "Background compaction failed");
       return false;
     } finally {
-      this.suppressUpdates = false;
+      this.activeSink = previousSink;
     }
   }
 

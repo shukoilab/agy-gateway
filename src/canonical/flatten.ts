@@ -163,6 +163,20 @@ export function buildColdPromptBlocks(req: InternalCanonicalRequest): ContentBlo
   if (req.messages.length === 1 && req.messages[0].role === "user") {
     return buildUserContentBlocks(req.messages[0]);
   }
+  // The last user message is the live instruction, not history. Burying it inside
+  // `<conversation_transcript>` made the model describe the transcript instead of answering it
+  // (verified: a summarization instruction returned "In the first turn, the user stated ..." and
+  // OpenCode's `/compact` reported "Compaction produced no summary"). History is flattened; the
+  // instruction is sent as a real prompt block.
+  const last = req.messages[req.messages.length - 1];
+  if (last?.role === "user") {
+    const { transcriptXml, trailingImages } = flattenTranscript(req.messages.slice(0, -1));
+    return [
+      { type: "text", text: escapeSlashCommand(transcriptXml) },
+      ...trailingImages,
+      ...buildUserContentBlocks(last),
+    ];
+  }
   const { transcriptXml, trailingImages } = flattenTranscript(req.messages);
   return [{ type: "text", text: escapeSlashCommand(transcriptXml) }, ...trailingImages];
 }
@@ -186,6 +200,16 @@ export function buildResumeDeltaBlocks(
   const delta = req.messages.slice(Math.max(0, deltaStart));
   if (delta.length === 1 && delta[0].role === "user") {
     return buildUserContentBlocks(delta[0]);
+  }
+  // Same rule as the cold path: the last user message is the instruction, never transcript history.
+  const last = delta[delta.length - 1];
+  if (last?.role === "user") {
+    const { transcriptXml, trailingImages } = flattenTranscript(delta.slice(0, -1));
+    return [
+      { type: "text", text: escapeSlashCommand(transcriptXml) },
+      ...trailingImages,
+      ...buildUserContentBlocks(last),
+    ];
   }
   const { transcriptXml, trailingImages } = flattenTranscript(delta);
   return [{ type: "text", text: escapeSlashCommand(transcriptXml) }, ...trailingImages];

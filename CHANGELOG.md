@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.10] - 2026-12-02
+
+### Fixed
+- **Compaction Summary:** `buildColdPromptBlocks` and `buildResumeDeltaBlocks` buried the final user instruction inside `<conversation_transcript>`, causing the model to narrate the transcript instead of acting on it. OpenCode's `/compact` then received tool-only/empty replies and reported "Compaction produced no summary". The instruction is now sent as a real prompt block; history is flattened separately. Verified live: compaction-shaped requests now return real summaries (`finish=stop`, no tool calls).
+- **Compaction False Positive:** `compact()` returned `true` for any resolved `session/prompt`, including the verified refusal "Nothing to compact yet — this is the start of the conversation." Now captures the `/compact` reply and only reports success when the agent actually summarized; `suppressUpdates` flag (which hid the reply) removed. Callers in both routes destroy the worker on failure.
+- **Context Usage Visibility:** Added `usage_update` debug logging so the compaction threshold trigger is observable in production.
+
+### Added
+- **Regression Tests:** `tests/unit/flatten-cold-prompt.test.ts` (4 tests) covers cold/resume instruction separation; `tests/unit/models-and-compact.test.ts` adds test for `compact()` refusal detection.
+
 ## [4.0.9] - 2026-12-02
 
 ### Fixed
