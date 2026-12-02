@@ -45,7 +45,9 @@ export interface DevGatewayHandle {
   stop: () => Promise<void>;
 }
 
-export async function startDevGateway(): Promise<DevGatewayHandle> {
+export async function startDevGateway(
+  envOverrides: Record<string, string> = {},
+): Promise<DevGatewayHandle> {
   const dotEnv = loadDotEnv();
   const port = await getFreePort();
   const host = dotEnv.HOST || "127.0.0.1";
@@ -64,6 +66,7 @@ export async function startDevGateway(): Promise<DevGatewayHandle> {
       STANDBY_POOL_SIZE: "1",
       TOOL_BATCH_WINDOW_MS: "150",
       LOG_LEVEL: "silent",
+      ...envOverrides,
     },
   });
 

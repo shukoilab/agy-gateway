@@ -4,12 +4,44 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.0.1] - 2026-12-02
+## [4.0.5] - 2026-12-02
+
+### Added
+- **E2E Coverage:** Added live scenario G for OpenAI (`e2e/openai/g-compact.test.ts`) and Anthropic (`e2e/anthropic/g-compact.test.ts`), covering warm-session reuse under a lowered `COMPACTION_THRESHOLD`; `startDevGateway()` now accepts per-suite env overrides instead of duplicating spawn logic.
+
+### Changed
+- **Changelog:** Backfilled the `4.0.1`–`4.0.4` release history from git log and aligned entries with the automated release tags.
+
+## [4.0.4] - 2026-12-02
+
+### Fixed
+- **Compaction:** `usage_update` and `config_option_update` are applied even while session updates are suppressed, so post-compaction context usage is recorded and the threshold cannot stay stuck; `compact()` now restores the worker to `IDLE`.
+- **Worker Lifecycle:** Concurrent `sendPrompt()` calls are rejected; process `exit` clears the active sink; teardown terminates the detached process group with configurable `SESSION_CLOSE_TIMEOUT_MS` / `WORKER_SIGKILL_GRACE_MS`.
+- **Worker Pool:** Fixed `replenishStandby()` races, `modelsProbed` retry-on-failure, atomic reaper eviction, and `shutdown()` draining of in-flight standby initialization.
+- **HTTP Security:** Added a `MAX_REQUEST_BODY_BYTES` limit returning `413 payload_too_large`; secret comparison is now constant-time via HMAC-SHA256 + `timingSafeEqual`, shared by HTTP auth and the Reverse-MCP bridge.
+- **Streaming:** Terminal `stop` / `length` from the stream guard now takes precedence over tool-call suspension; compaction division is guarded against `contextSize === 0`.
+- **Usage Accounting:** Anthropic `input_tokens` excludes cached tokens (`prompt_tokens - cached_tokens`, clamped at 0).
+- **Canonicalization:** Assistant tool-call arguments are canonicalized before prefix hashing; non-JSON arguments are trimmed to keep warm-worker reuse stable.
+- **Model Metadata:** OpenAI extras moved under `x_agy`; Anthropic models expose `max_input_tokens` and `capabilities.effort`; `GET /v1/models/:id` resolves model aliases.
+
+### Changed
+- **Defaults:** `WARM_SESSION_TTL_MS` 5m→15m, `SUSPENDED_TOOL_TIMEOUT_MS` 2m→5m, `PROMPT_TIMEOUT_MS` 5m→10m, `COMPACT_TIMEOUT_MS` 30s→60s for long-running coding agents; added `MAX_REQUEST_BODY_BYTES`, `SESSION_CLOSE_TIMEOUT_MS`, and `WORKER_SIGKILL_GRACE_MS` to `.env.example` and the README.
+- **Dependencies:** Removed the unused `hono` dependency.
+
+## [4.0.3] - 2026-12-02
 
 ### Changed
 - **Documentation:** Restructured `docs/zed_agy_acp.md` with valid ATX Markdown headings and `json` fenced code blocks.
-- **Documentation:** Added PM2 + Bun production deployment one-liner to `README.md`.
-- **Configuration:** Tracked `.env.example` template in version control.
+
+## [4.0.2] - 2026-12-02
+
+### Added
+- **Configuration:** Tracked the `.env.example` template in version control.
+
+## [4.0.1] - 2026-12-02
+
+### Changed
+- **Documentation:** Added a PM2 + Bun production deployment one-liner to `README.md`.
 
 ## [4.0.0] - 2026-12-02
 
