@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.0.13] - 2026-12-04
+## [4.0.14] - 2026-12-04
 
 ### Added
 - **npm Package & CLI Bin:** Configured `package.json` (`bin`, `files`, `prepublishOnly`, `keywords`, `license`, `description`, `repository`) and added a `#!/usr/bin/env node` shebang to `src/index.ts` so `agy-gateway` can be installed and run via `npm` / `npx`.
