@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.13] - 2026-12-04
+
+### Added
+- **npm Package & CLI Bin:** Configured `package.json` (`bin`, `files`, `prepublishOnly`, `keywords`, `license`, `description`, `repository`) and added a `#!/usr/bin/env node` shebang to `src/index.ts` so `agy-gateway` can be installed and run via `npm` / `npx`.
+- **Automated npm Publish:** Extended `.github/workflows/release.yml` to run `pnpm run build` and `pnpm publish --no-git-checks` after creating the GitHub release tag.
+- **Documentation:** Added npm installation and usage instructions to `README.md`.
+
 ## [4.0.12] - 2026-12-04
 
 ### Added

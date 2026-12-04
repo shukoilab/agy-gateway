@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { ModelsDevCatalog } from "./acp/catalog.js";
 import { ModelRegistry } from "./acp/models.js";
 import { WorkerPool } from "./acp/pool.js";

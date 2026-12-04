@@ -67,6 +67,21 @@ node -v && pnpm -v && agy --version
 
 ### 2. Install
 
+#### From npm
+
+```bash
+npm install -g agy-gateway
+agy-gateway
+```
+
+Or run directly without installing:
+
+```bash
+npx agy-gateway
+```
+
+#### From source
+
 ```bash
 pnpm install
 ```
