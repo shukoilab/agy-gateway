@@ -1,6 +1,7 @@
 import { ModelsDevCatalog } from "./acp/catalog.js";
 import { ModelRegistry } from "./acp/models.js";
 import { WorkerPool } from "./acp/pool.js";
+import { ensureAgentProfile, resolveProfileDir } from "./acp/profile.js";
 import { loadConfig } from "./config.js";
 import { MetricsRegistry } from "./http/metrics.js";
 import { GatewayHttpServer } from "./http/server.js";
@@ -33,6 +34,16 @@ async function main(): Promise<void> {
   });
 
   await mcpServer.start();
+  // Profile must exist before the first worker spawns: `agy --agent <unknown>` silently falls back
+  // to its full default prompt, which would re-add the ~12k tokens this profile exists to remove.
+  const profileDir = resolveProfileDir(config.AGY_PROFILE_DIR);
+  if (profileDir) {
+    const created = await ensureAgentProfile(profileDir, config.AGY_PROFILE_AGENT);
+    logger.info(
+      { profileDir, agent: config.AGY_PROFILE_AGENT, created },
+      created ? "agy profile bootstrapped" : "agy profile ready",
+    );
+  }
   await Promise.all([
     pool.start(),
     catalog.warmup().then(() => modelRegistry.enrichAllFromCatalog()),

@@ -12,6 +12,8 @@ const envSchema = z
     GATEWAY_API_KEY: z.string().default(""),
     AGY_BIN_PATH: z.string().min(1).default("agy"),
     AGY_BIN_ARGS: z.string().default("acp"),
+    AGY_PROFILE_DIR: z.string().default("~/.agy-gateway/profile"),
+    AGY_PROFILE_AGENT: z.string().min(1).default("zed"),
     AGY_HTTP_PROXY: z
       .string()
       .default("")

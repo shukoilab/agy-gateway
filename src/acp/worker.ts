@@ -9,6 +9,7 @@ import type { AcpUsagePayload } from "../http/streaming/sse-writer.js";
 import type { ThoughtLevel } from "../types/canonical.js";
 import type { ModelRegistry } from "./models.js";
 import { evaluatePermissionRequest } from "./permission.js";
+import { applyProfileArgs, resolveProfileDir } from "./profile.js";
 
 /**
  * @purpose AgyWorker wrapping an isolated `agy acp` subprocess via `@agentclientprotocol/sdk/unstable`.
@@ -185,7 +186,12 @@ export class AgyWorker {
       throw new Error(`Cannot initialize worker in state ${this.state}`);
     }
 
-    const args = this.config.AGY_BIN_ARGS.split(/\s+/).filter(Boolean);
+    const parsedArgs = this.config.AGY_BIN_ARGS.split(/\s+/).filter(Boolean);
+    const args = applyProfileArgs(
+      parsedArgs,
+      resolveProfileDir(this.config.AGY_PROFILE_DIR),
+      this.config.AGY_PROFILE_AGENT,
+    );
     const child = spawn(this.config.AGY_BIN_PATH, args, {
       cwd: this.config.SANDBOX_CWD,
       stdio: ["pipe", "pipe", "pipe"],

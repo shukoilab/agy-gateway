@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.12] - 2026-12-04
+
+### Added
+- **Isolated `agy` Profile:** Every worker now spawns `agy` against a dedicated profile (`AGY_PROFILE_DIR`, default `~/.agy-gateway/profile`) with a minimal agent (`AGY_PROFILE_AGENT`, default `zed`). `agy` loads its bundled `GEMINI.md`, skills and plugins into every request prompt; the isolated profile keeps them out. Measured on `agy` 1.5.23: **16.4k → 3.9k prompt tokens** (~76% reduction) for the same request.
+- **Startup Bootstrap:** The profile is created automatically on first start (`<AGY_PROFILE_DIR>/agents/<agent>.md`), so a fresh clone needs no manual setup and no `postinstall` script. An existing agent file is never overwritten, so operator edits survive upgrades.
+- **Regression Tests:** `tests/unit/profile.test.ts` (9 tests) covers home expansion across separators, idempotent flag injection, and non-overwriting profile creation.
+
+### Changed
+- **Portable Profile Config:** `--gemini-dir` / `--agent` are no longer pinned in `AGY_BIN_ARGS`. The path is resolved at runtime from `AGY_PROFILE_DIR`, so the same `.env` works on Linux, macOS and Windows. Flags already present in `AGY_BIN_ARGS` are never duplicated.
+
+### Notes
+- `--agent` and `--gemini-dir` are spawn-time flags only: `_meta.antigravity.agent*`, `--include-default-customizations=false` and `disable_default_customizations` were all verified to be **silently ignored** over ACP on `agy` 1.5.23, so per-session agent selection is not possible.
+- An unknown agent name does not error; `agy` falls back to its full default prompt, which is why the profile file is written before the first spawn.
+
 ## [4.0.11] - 2026-12-04
 
 ### Fixed
