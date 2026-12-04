@@ -355,7 +355,9 @@ export class AgyWorker {
     })) as unknown as {
       sessionId: string;
       configOptions?: unknown;
+      models?: unknown;
     };
+    this.modelRegistry.updateFromSessionModels(sessionRes.models);
     this.modelRegistry.updateFromConfigOptions(sessionRes.configOptions);
     await this.ctx.request(acp.methods.agent.session.close, {
       sessionId: sessionRes.sessionId,
@@ -389,21 +391,27 @@ export class AgyWorker {
     })) as unknown as {
       sessionId: string;
       configOptions?: unknown;
+      models?: unknown;
     };
 
     this.sessionId = sessionRes.sessionId;
     this.currentModelId = options.model;
+    this.modelRegistry.updateFromSessionModels(sessionRes.models);
     this.modelRegistry.updateFromConfigOptions(sessionRes.configOptions);
 
     try {
+      // `agy` lists each effort level as its own model id but `set_config_option(model)` ignores a
+      // `-low|-medium|-high|-xhigh` suffix (verified: it normalizes back to the base id), so the
+      // suffix is split off and applied through `thought_level`.
+      const { model: baseModel } = this.modelRegistry.splitModelId(options.model);
       const modelRes = (await this.ctx.request(acp.methods.agent.session.setConfigOption, {
         sessionId: this.sessionId,
         configId: "model",
-        value: options.model,
+        value: baseModel,
       })) as unknown as { configOptions?: unknown };
       this.modelRegistry.updateFromConfigOptions(modelRes.configOptions);
 
-      const clamped = this.modelRegistry.clampThoughtLevel(options.model, options.thoughtLevel);
+      const clamped = this.modelRegistry.clampThoughtLevel(baseModel, options.thoughtLevel);
       await this.ctx.request(acp.methods.agent.session.setConfigOption, {
         sessionId: this.sessionId,
         configId: "thought_level",
@@ -469,17 +477,18 @@ export class AgyWorker {
       this.currentModelId = options.model;
       this.modelRegistry.updateFromConfigOptions(resumed.configOptions);
 
+      const { model: baseModel } = this.modelRegistry.splitModelId(options.model);
       const liveModel = liveConfigValue(resumed.configOptions, "model");
-      if (liveModel !== null && liveModel !== options.model) {
+      if (liveModel !== null && liveModel !== baseModel) {
         const modelRes = (await this.ctx.request(acp.methods.agent.session.setConfigOption, {
           sessionId: this.sessionId,
           configId: "model",
-          value: options.model,
+          value: baseModel,
         })) as unknown as { configOptions?: unknown };
         this.modelRegistry.updateFromConfigOptions(modelRes.configOptions);
       }
 
-      const clamped = this.modelRegistry.clampThoughtLevel(options.model, options.thoughtLevel);
+      const clamped = this.modelRegistry.clampThoughtLevel(baseModel, options.thoughtLevel);
       if (liveConfigValue(resumed.configOptions, "thought_level") !== clamped) {
         await this.ctx.request(acp.methods.agent.session.setConfigOption, {
           sessionId: this.sessionId,

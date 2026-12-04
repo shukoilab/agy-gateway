@@ -38,7 +38,9 @@ Worker lifecycle is bounded by `STANDBY_POOL_SIZE` / `MAX_TOTAL_WORKERS`, idle T
 
 Auth is an optional `Authorization: Bearer` or `x-api-key` check against `GATEWAY_API_KEY`; empty disables it. `/healthz`, `/metrics`, and unknown routes are the only non-`/v1` paths.
 
-`/v1/models` always returns the standard schema — `object`/`created`/`owned_by` for OpenAI, `type`/`display_name`/`created_at`/`capabilities` for Anthropic. When a model matches a `models.dev` record, that raw record is attached under `x_agy` instead of replacing the object.
+`/v1/models` returns a single object per model with all verified metadata flattened to the top level — no `x_agy` wrapper. The OpenAI shape overlays `id`/`object`/`created`/`owned_by` onto the `models.dev` record (so `family`, `reasoning_options`, `limit`, `cost`, `modalities`, … are read directly); the Anthropic shape adds `type`/`display_name`/`created_at`/`capabilities`/`max_input_tokens`. Models without a `models.dev` match fall back to a minimal object built from what ACP advertises.
+
+Effort variants published by ACP (e.g. `gemini-4-hydrogen-low`) are collapsed onto one base model whose `reasoning_options` lists every supported level. A request for a suffixed id is split into the base id plus `thought_level`; an explicit `reasoning_effort` wins over the suffix.
 
 ### Request Feature Support
 

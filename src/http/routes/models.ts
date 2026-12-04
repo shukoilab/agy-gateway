@@ -2,8 +2,8 @@ import type { ServerResponse } from "node:http";
 import type { ModelDescriptor, ModelRegistry } from "../../acp/models.js";
 
 /**
- * @purpose Format ModelDescriptor as an OpenAI `Model` object (`id`, `object`, `created`, `owned_by`) with ACP-verified metadata in `x_agy`.
- * @rationale OpenAI's official `Model` schema (`openai/resources/models.d.ts`) does not define top-level `supported_reasoning_efforts` or `context_window`; placing ACP metadata under `x_agy` keeps the standard schema clean while preserving live capabilities.
+ * @purpose Format ModelDescriptor as an OpenAI `Model` object with all verified metadata flattened to the top level.
+ * @rationale The catalogue record (`models.dev`) is a strict superset of the OpenAI `Model` schema plus the metadata this gateway needs (`reasoning_options`, `limit`, `cost`, ...), so it is returned verbatim with the four `Model` keys overlaid. No `x_agy` wrapper: clients read `family`, `reasoning_options`, `limit`, etc. directly.
  */
 const PROCESS_BOOT_MS = Date.now();
 
@@ -16,31 +16,68 @@ function resolveCreatedMs(m: ModelDescriptor): number {
 }
 
 /**
- * @purpose Format ModelDescriptor as a strictly standard OpenAI `Model` object (`id`, `object`, `created`, `owned_by`).
- * @rationale OpenAI's official `Model` schema (`openai/resources/models.d.ts`) defines only `id`, `object`, `created`, `owned_by`.
+ * @purpose Replace a catalogue record's `reasoning_options` with the effort levels ACP actually
+ *   advertises, so the exposed surface matches what requests accept.
+ */
+function withReasoningOptions(
+  raw: Record<string, unknown>,
+  levels: ModelDescriptor["allowedThoughtLevels"],
+): Record<string, unknown> {
+  if (levels.length === 0) return raw;
+  const existing = Array.isArray(raw.reasoning_options) ? raw.reasoning_options : [];
+  const others = existing.filter(
+    (o) => !(o && typeof o === "object" && (o as { type?: unknown }).type === "effort"),
+  );
+  return { ...raw, reasoning_options: [...others, { type: "effort", values: levels }] };
+}
+
+/**
+ * @purpose Format ModelDescriptor as an OpenAI `Model` object.
+ * @rationale When a `models.dev` record exists it is the source of truth (name, description,
+ *   family, modalities, limit, cost, ...), with `id`/`object`/`created`/`owned_by` overlaid so the
+ *   object still satisfies the OpenAI `Model` schema. Without a record, a minimal object is built
+ *   from ACP plus whatever the registry knows.
  */
 function toOpenAIModel(m: ModelDescriptor, catalogRaw?: Record<string, unknown>) {
+  const base: Record<string, unknown> = catalogRaw
+    ? withReasoningOptions({ ...catalogRaw }, m.allowedThoughtLevels)
+    : {
+        id: m.id,
+        name: m.name,
+        ...(m.description !== undefined ? { description: m.description } : {}),
+        reasoning: m.allowedThoughtLevels.length > 0,
+        ...(m.allowedThoughtLevels.length > 0
+          ? { reasoning_options: [{ type: "effort", values: m.allowedThoughtLevels }] }
+          : {}),
+        ...(m.contextWindow !== undefined ? { limit: { context: m.contextWindow } } : {}),
+      };
+
   return {
+    ...base,
     id: m.id,
+    name: m.name,
     object: "model" as const,
     created: Math.floor(resolveCreatedMs(m) / 1000),
     owned_by: "antigravity",
-    // `models.dev` records do not satisfy the OpenAI `Model` schema (`object`/`owned_by` are
-    // missing), so they are attached as extension metadata instead of replacing the model object.
-    ...(catalogRaw !== undefined ? { x_agy: catalogRaw } : {}),
   };
 }
 
 /**
- * @purpose Format ModelDescriptor as an Anthropic `ModelInfo` object (`type`, `id`, `display_name`, `created_at`, `max_input_tokens`, `max_tokens`, `capabilities`).
- * @rationale Aligns directly with Anthropic's `ModelInfo` schema; omits fields not verified from ACP or `models.dev`.
+ * @purpose Format ModelDescriptor as an Anthropic `ModelInfo` object.
+ * @rationale Aligns with Anthropic's `ModelInfo` schema while carrying the verified `models.dev`
+ *   metadata at the top level (no `x_agy` wrapper), mirroring the OpenAI shape.
  */
 function toAnthropicModel(m: ModelDescriptor, catalogRaw?: Record<string, unknown>) {
   const maxInputTokens = m.contextWindow ?? m.catalog?.contextLimit;
   const maxTokens = m.catalog?.outputLimit;
   const inputModalities = m.catalog?.modalities?.input;
 
+  const base: Record<string, unknown> = catalogRaw
+    ? withReasoningOptions({ ...catalogRaw }, m.allowedThoughtLevels)
+    : {};
+
   return {
+    ...base,
     type: "model" as const,
     id: m.id,
     display_name: m.name,
@@ -65,9 +102,6 @@ function toAnthropicModel(m: ModelDescriptor, catalogRaw?: Record<string, unknow
         ? { structured_outputs: { supported: m.catalog.structuredOutput } }
         : {}),
     },
-    // Same rationale as the OpenAI shape: keep `ModelInfo` conforming and expose the raw
-    // `models.dev` record under an extension key.
-    ...(catalogRaw !== undefined ? { x_agy: catalogRaw } : {}),
   };
 }
 

@@ -101,8 +101,17 @@ rl.on("line", (line) => {
 `;
 
 describe("ModelRegistry & /v1/models schema completeness", () => {
-  it("exposes OpenAI x_agy metadata and Anthropic ModelInfo capabilities/max_input_tokens with alias resolution", () => {
+  it("flattens model metadata (no x_agy) and exposes Anthropic capabilities/max_input_tokens with alias resolution", () => {
     const registry = new ModelRegistry();
+    registry.updateFromSessionModels({
+      availableModels: [
+        { modelId: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+        { modelId: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+        { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+        { modelId: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+      ],
+      currentModelId: "gemini-4-hydrogen-high",
+    });
     registry.updateFromConfigOptions([
       {
         id: "thought_level",
@@ -115,15 +124,31 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
       },
     ]);
 
-    // Default OpenAI shape: strictly official keys only (no x_agy)
-    const listBefore = createMockRes();
-    handleListModels(listBefore.res, registry);
-    expect(listBefore.getStatus()).toBe(200);
-    const dataBefore = (listBefore.getJson().data as Array<Record<string, unknown>>)[0];
-    expect(Object.keys(dataBefore).sort()).toEqual(["created", "id", "object", "owned_by"]);
-    expect(dataBefore.x_agy).toBeUndefined();
+    // Effort variants collapse onto one base model with aggregated reasoning levels.
+    expect(registry.listModels().map((m) => m.id)).toEqual(["gemini-4-hydrogen"]);
+    expect(registry.getModel("gemini-4-hydrogen")?.allowedThoughtLevels).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(registry.getModel("gemini-4-hydrogen")?.name).toBe("Gemini 4 Hydrogen");
 
-    // After usage_update.size is observed, opt-in includeMetadata=true exposes x_agy
+    // OpenAI shape: metadata flattened to the top level, no x_agy wrapper.
+    const list = createMockRes();
+    handleListModels(list.res, registry);
+    expect(list.getStatus()).toBe(200);
+    const data = (list.getJson().data as Array<Record<string, unknown>>)[0];
+    expect(data).toMatchObject({
+      id: "gemini-4-hydrogen",
+      name: "Gemini 4 Hydrogen",
+      object: "model",
+      owned_by: "antigravity",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh"] }],
+    });
+    expect(data.x_agy).toBeUndefined();
+
     registry.updateContextWindow("gemini-4-hydrogen", 1_048_576);
 
     const getOpenAI = createMockRes();
@@ -131,17 +156,12 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
       "claude-sonnet-4-6": "gemini-4-hydrogen",
     });
     expect(getOpenAI.getStatus()).toBe(200);
-    expect(Object.keys(getOpenAI.getJson()).sort()).toEqual([
-      "created",
-      "id",
-      "object",
-      "owned_by",
-    ]);
     expect(getOpenAI.getJson()).toMatchObject({
       id: "gemini-4-hydrogen",
       object: "model",
       owned_by: "antigravity",
     });
+    expect(getOpenAI.getJson().x_agy).toBeUndefined();
 
     const listAnthropic = createMockRes();
     handleListAnthropicModels(listAnthropic.res, registry);
@@ -162,6 +182,7 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
         },
       },
     });
+    expect(anthModel.x_agy).toBeUndefined();
 
     const getAnthropic = createMockRes();
     handleGetAnthropicModel(getAnthropic.res, registry, "claude-sonnet-4-6", {
@@ -169,6 +190,27 @@ describe("ModelRegistry & /v1/models schema completeness", () => {
     });
     expect(getAnthropic.getStatus()).toBe(200);
     expect(getAnthropic.getJson().id).toBe("gemini-4-hydrogen");
+  });
+
+  it("splits an effort-suffixed model id into base model plus thought level", () => {
+    const registry = new ModelRegistry();
+    registry.updateFromSessionModels({
+      availableModels: [
+        { modelId: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+        { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+      ],
+    });
+
+    expect(registry.splitModelId("gemini-4-hydrogen-low")).toEqual({
+      model: "gemini-4-hydrogen",
+      effort: "low",
+    });
+    expect(registry.splitModelId("gemini-4-hydrogen")).toEqual({
+      model: "gemini-4-hydrogen",
+      effort: null,
+    });
+    // A suffixed id resolves to the base descriptor so `hasModel` accepts it.
+    expect(registry.resolveModelId("gemini-4-hydrogen-high")).toBe("gemini-4-hydrogen");
   });
 });
 

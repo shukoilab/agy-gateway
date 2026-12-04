@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.11] - 2026-12-04
+
+### Fixed
+- **Model Discovery:** `/v1/models` advertised a single legacy alias (`gemini-4-hydrogen`) because the registry only parsed `configOptions.model.options`, ignoring the authoritative `session/new.result.models.availableModels` list (verified stable across repeated runs: four hydrogen effort variants). The registry now reads that list and collapses effort variants onto their base model. This also removes the cold-start flakiness where the endpoint could return an empty list.
+- **Effort-Suffixed IDs:** `agy` lists each effort level as its own model id but `session/set_config_option(model)` silently normalizes a `-low|-medium|-high|-xhigh` suffix back to the base id and drops the level (verified via direct ACP). The gateway now splits the suffix into `model` + `thought_level`, so `gemini-4-hydrogen-low` actually runs at low effort. An explicit `reasoning_effort` takes precedence over the suffix.
+
+### Changed
+- **Model Response Shape:** `/v1/models` and `/v1/models/:id` no longer wrap the `models.dev` record under `x_agy`. All verified metadata (`family`, `reasoning_options`, `limit`, `cost`, `modalities`, `release_date`, …) is flattened to the top level, with `id`/`object`/`created`/`owned_by` overlaid for OpenAI and `type`/`display_name`/`created_at`/`capabilities`/`max_input_tokens` for Anthropic.
+
 ## [4.0.10] - 2026-12-02
 
 ### Fixed

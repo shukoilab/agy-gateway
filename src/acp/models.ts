@@ -26,7 +26,15 @@ export interface RawConfigOption {
   }>;
 }
 
+/** ACP `session/new` result carries the authoritative model list under `models`. */
+export interface RawSessionModels {
+  availableModels?: Array<{ modelId?: unknown; name?: unknown }>;
+  currentModelId?: unknown;
+}
+
 const KNOWN_THOUGHT_LEVELS = new Set<ThoughtLevel>(["low", "medium", "high", "xhigh"]);
+const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh)$/i;
+const THOUGHT_ORDER: ThoughtLevel[] = ["low", "medium", "high", "xhigh"];
 
 export class ModelRegistry {
   private readonly models = new Map<string, ModelDescriptor>();
@@ -74,15 +82,7 @@ export class ModelRegistry {
       for (const opt of modelOpt.options) {
         const id = typeof opt.value === "string" ? opt.value : "";
         if (!id) continue;
-        const existing = this.models.get(id);
-        this.models.set(id, {
-          id,
-          name: opt.name ?? id,
-          description: opt.description,
-          allowedThoughtLevels: existing?.allowedThoughtLevels ?? thoughtLevels,
-          contextWindow: existing?.contextWindow,
-          catalog: this.catalog?.lookup(id) ?? existing?.catalog,
-        });
+        this.upsertModel(id, opt.name ?? id, opt.description, thoughtLevels);
       }
       if (typeof modelOpt.currentValue === "string") {
         const current = this.models.get(modelOpt.currentValue);
@@ -93,12 +93,154 @@ export class ModelRegistry {
     }
   }
 
+  /**
+   * @purpose Register the authoritative model list advertised by ACP `session/new`.
+   * @rationale `configOptions.model.options` advertises a single legacy alias while
+   *   `session/new.result.models.availableModels` lists every real id (verified against `agy`
+   *   1.5.21: four hydrogen effort variants). Effort variants are collapsed onto their base id and
+   *   aggregated into `allowedThoughtLevels`, because clients treat one model + `reasoning_effort`
+   *   as the selectable surface (the shape `/v1/models` must expose).
+   * @param raw The `models` object from the `session/new` result.
+   */
+  public updateFromSessionModels(raw: unknown): void {
+    if (!raw || typeof raw !== "object") return;
+    const models = raw as RawSessionModels;
+    if (!Array.isArray(models.availableModels)) return;
+
+    // Aggregate effort levels per base id first: a base is upserted once, and its first sighting
+    // (e.g. `-high`) would otherwise capture only that one level.
+    const byBase = new Map<
+      string,
+      { name: string; levels: Set<ThoughtLevel>; firstSeed: string | undefined }
+    >();
+    for (const entry of models.availableModels) {
+      const id = typeof entry?.modelId === "string" ? entry.modelId : "";
+      if (!id) continue;
+      const base = this.baseModelId(id);
+      const suffixRaw = EFFORT_SUFFIX_RE.exec(id)?.[1]?.toLowerCase();
+      const suffix =
+        suffixRaw && KNOWN_THOUGHT_LEVELS.has(suffixRaw as ThoughtLevel)
+          ? (suffixRaw as ThoughtLevel)
+          : undefined;
+      const existing = byBase.get(base);
+      const rawName = typeof entry?.name === "string" && entry.name ? entry.name : "";
+      const displayName = rawName ? this.baseDisplayName(rawName, suffix) : "";
+      if (!existing) {
+        byBase.set(base, {
+          name: displayName || base,
+          levels: new Set(suffix ? [suffix] : []),
+          firstSeed: suffix,
+        });
+      } else {
+        if (!existing.name || existing.name === base) existing.name = displayName || existing.name;
+        if (suffix) existing.levels.add(suffix);
+      }
+    }
+
+    for (const [base, info] of byBase) {
+      const levels = info.levels.size > 0 ? THOUGHT_ORDER.filter((l) => info.levels.has(l)) : [];
+      this.upsertModel(
+        base,
+        info.name || base,
+        undefined,
+        levels.length > 0 ? levels : [...THOUGHT_ORDER],
+      );
+    }
+  }
+
+  private baseDisplayName(name: string, suffix: string | undefined): string {
+    if (!suffix) return name;
+    // "Gemini 4 Hydrogen (Low)" -> "Gemini 4 Hydrogen"; the level is advertised via reasoning_options.
+    const stripped = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    return stripped || name;
+  }
+
+  /**
+   * @purpose Derive a model's advertised effort levels from its `-low|-medium|-high|-xhigh` suffix.
+   * @rationale `agy` exposes each effort level as a distinct model id but `set_config_option(model)`
+   *   ignores the suffix (verified: `gemini-4-hydrogen-low` silently normalizes to
+   *   `gemini-4-hydrogen`), so the level must be applied via `thought_level` instead.
+   * @returns Order-preserving effort levels the base model accepts.
+   */
+  public effortLevelsFor(modelId: string): ThoughtLevel[] {
+    const base = this.baseModelId(modelId);
+    const levels = new Set<ThoughtLevel>();
+    const siblingMatch = EFFORT_SUFFIX_RE.exec(modelId)?.[1]?.toLowerCase();
+    if (siblingMatch && KNOWN_THOUGHT_LEVELS.has(siblingMatch as ThoughtLevel)) {
+      levels.add(siblingMatch as ThoughtLevel);
+    }
+    for (const id of this.models.keys()) {
+      if (this.baseModelId(id) !== base) continue;
+      const suffix = EFFORT_SUFFIX_RE.exec(id)?.[1]?.toLowerCase();
+      if (suffix && KNOWN_THOUGHT_LEVELS.has(suffix as ThoughtLevel)) {
+        levels.add(suffix as ThoughtLevel);
+      }
+    }
+    if (levels.size === 0) return [...THOUGHT_ORDER];
+    return THOUGHT_ORDER.filter((l) => levels.has(l));
+  }
+
+  /**
+   * @purpose Strip a `-low|-medium|-high|-xhigh` effort suffix from an ACP model id.
+   * @returns The base model id accepted by `session/set_config_option`.
+   */
+  public baseModelId(modelId: string): string {
+    return modelId.replace(EFFORT_SUFFIX_RE, "");
+  }
+
+  /**
+   * @purpose Split a requested model id into the ACP base model id and its effort level.
+   * @rationale A client may request `gemini-4-hydrogen-low`; ACP accepts only the base id plus a
+   *   separate `thought_level`, so the suffix is translated here instead of being sent verbatim.
+   * @param requested Model id from the request (after any prefix strip / alias resolution).
+   * @returns `model` as advertised by ACP and the suffix-derived level (`null` when absent).
+   */
+  public splitModelId(requested: string): { model: string; effort: ThoughtLevel | null } {
+    const suffix = EFFORT_SUFFIX_RE.exec(requested)?.[1]?.toLowerCase();
+    if (suffix && KNOWN_THOUGHT_LEVELS.has(suffix as ThoughtLevel)) {
+      return { model: this.baseModelId(requested), effort: suffix as ThoughtLevel };
+    }
+    return { model: requested, effort: null };
+  }
+
+  /**
+   * @purpose Resolve a client-supplied model id to a known descriptor, tolerating effort suffixes.
+   */
+  public resolveModelId(requested: string): string | undefined {
+    if (this.models.has(requested)) return requested;
+    const base = this.baseModelId(requested);
+    if (base !== requested && this.models.has(base)) return base;
+    return undefined;
+  }
+
+  private upsertModel(
+    id: string,
+    name: string,
+    description: string | undefined,
+    thoughtLevels: ThoughtLevel[],
+  ): void {
+    const existing = this.models.get(id);
+    const mergedLevels =
+      existing && existing.allowedThoughtLevels.length > thoughtLevels.length
+        ? existing.allowedThoughtLevels
+        : thoughtLevels;
+    this.models.set(id, {
+      id,
+      name,
+      description: description ?? existing?.description,
+      allowedThoughtLevels: mergedLevels,
+      contextWindow: existing?.contextWindow,
+      catalog: this.catalog?.lookup(id) ?? existing?.catalog,
+    });
+  }
+
   public hasModel(id: string): boolean {
-    return this.models.size === 0 || this.models.has(id);
+    return this.models.size === 0 || this.resolveModelId(id) !== undefined;
   }
 
   public getModel(id: string): ModelDescriptor | undefined {
-    return this.models.get(id);
+    const resolved = this.resolveModelId(id);
+    return resolved ? this.models.get(resolved) : undefined;
   }
 
   public listModels(): ModelDescriptor[] {

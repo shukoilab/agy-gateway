@@ -271,12 +271,25 @@ export async function normalizeRequest(
     );
   }
 
-  const model =
+  const strippedModel =
     config.MODEL_PREFIX_TO_STRIP && req.model.startsWith(config.MODEL_PREFIX_TO_STRIP)
       ? req.model.slice(config.MODEL_PREFIX_TO_STRIP.length)
       : req.model;
 
-  const thoughtLevel = mapReasoningEffort(req.reasoning_effort, config.DEFAULT_THOUGHT_LEVEL);
+  // `agy` advertises each effort level as its own model id but only accepts the base id plus a
+  // separate `thought_level` (verified: `set_config_option(model: "...-low")` silently normalizes
+  // to the base id and drops the level). Split the suffix here so a request for
+  // `gemini-4-hydrogen-low` runs at low effort instead of the default.
+  const suffixLevel = /-(low|medium|high|xhigh)$/i.exec(strippedModel)?.[1]?.toLowerCase() as
+    | ThoughtLevel
+    | undefined;
+  const model = suffixLevel
+    ? strippedModel.replace(/-(low|medium|high|xhigh)$/i, "")
+    : strippedModel;
+
+  const thoughtLevel = req.reasoning_effort
+    ? mapReasoningEffort(req.reasoning_effort, config.DEFAULT_THOUGHT_LEVEL)
+    : (suffixLevel ?? config.DEFAULT_THOUGHT_LEVEL);
   const canonicalSystem = systemParts.join("\n\n");
   const canonicalTools: ToolDefinition[] = [...(req.tools ?? [])].sort((a, b) =>
     a.function.name.localeCompare(b.function.name),

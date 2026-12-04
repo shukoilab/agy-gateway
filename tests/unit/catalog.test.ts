@@ -123,42 +123,62 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
       },
     ]);
 
-    // OpenAI list: ACP-first; matched -> verbatim models.dev, unmatched -> default OpenAI
+    // OpenAI list: catalogue metadata is flattened to the top level (no `x_agy` wrapper);
+    // `id`/`object`/`created`/`owned_by` overlay the record so it still satisfies the Model schema.
     const listRes = createMockRes();
     handleListModels(listRes.res, registry);
     expect(listRes.getStatus()).toBe(200);
     const listData = listRes.getJson().data as Array<Record<string, unknown>>;
     expect(listData).toHaveLength(3);
-    // Matched models keep the standard Model shape; the models.dev record is extension metadata.
     expect(listData[0]).toMatchObject({
       id: "gemini-4-hydrogen",
+      name: "Gemini 4 Hydrogen",
       object: "model",
       owned_by: "antigravity",
-      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+      family: "gemini",
+      reasoning: true,
+      description: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"].description,
+      limit: { context: 1_048_576, output: 65_536 },
     });
-    expect(listData[0].temperature).toBeUndefined();
+    expect(listData[0].x_agy).toBeUndefined();
+    expect(listData[0].temperature).toBe(false);
+    expect(listData[0].reasoning_options).toEqual([
+      { type: "effort", values: ["low", "medium", "high", "xhigh"] },
+    ]);
     expect(listData[1]).toMatchObject({
       object: "model",
       owned_by: "antigravity",
-      x_agy: SAMPLE_CATALOG_JSON.anthropic.models["claude-opus-4-6"],
+      name: "Claude Opus 4.6 (Thinking)",
+      limit: { context: 200_000, output: 32_000 },
     });
-    expect(Object.keys(listData[2]).sort()).toEqual(["created", "id", "object", "owned_by"]);
+    expect(listData[1].x_agy).toBeUndefined();
+    expect(Object.keys(listData[2]).sort()).toEqual([
+      "created",
+      "id",
+      "name",
+      "object",
+      "owned_by",
+      "reasoning",
+      "reasoning_options",
+    ]);
 
-    // Single OpenAI: matched -> verbatim, unmatched -> default, unknown -> 404
+    // Single OpenAI: matched -> flattened record, unknown -> 404
     const getMatched = createMockRes();
     handleGetModel(getMatched.res, registry, "gemini-4-hydrogen");
     expect(getMatched.getStatus()).toBe(200);
     expect(getMatched.getJson()).toMatchObject({
+      id: "gemini-4-hydrogen",
       object: "model",
       owned_by: "antigravity",
-      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+      family: "gemini",
     });
+    expect(getMatched.getJson().x_agy).toBeUndefined();
 
     const getMissing = createMockRes();
     handleGetModel(getMissing.res, registry, "does-not-exist");
     expect(getMissing.getStatus()).toBe(404);
 
-    // Anthropic list & single: matched -> verbatim, unmatched -> default Anthropic ModelInfo
+    // Anthropic list & single: catalogue metadata flattened to the top level (no `x_agy` wrapper)
     const anthList = createMockRes();
     handleListAnthropicModels(anthList.res, registry);
     expect(anthList.getStatus()).toBe(200);
@@ -170,8 +190,11 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
     expect(anthData[0]).toMatchObject({
       type: "model",
       id: "gemini-4-hydrogen",
-      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+      display_name: "Gemini 4 Hydrogen",
+      family: "gemini",
+      limit: { context: 1_048_576, output: 65_536 },
     });
+    expect(anthData[0].x_agy).toBeUndefined();
     expect(typeof anthData[0].display_name).toBe("string");
     expect(typeof anthData[0].created_at).toBe("string");
     expect(anthData[2]).toMatchObject({
@@ -185,8 +208,10 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
     expect(anthSingle.getStatus()).toBe(200);
     expect(anthSingle.getJson()).toMatchObject({
       type: "model",
-      x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+      id: "gemini-4-hydrogen",
+      family: "gemini",
     });
+    expect(anthSingle.getJson().x_agy).toBeUndefined();
   });
 
   it("enforces single-flight concurrency and retains stale cache on HTTP error / malformed JSON", async () => {
@@ -264,9 +289,12 @@ describe("ModelsDevCatalog & cold-start enrichment", () => {
       expect(bodyDefault.data.length).toBeGreaterThan(0);
       const hydrogen = bodyDefault.data.find((m) => m.id === "gemini-4-hydrogen");
       expect(hydrogen).toMatchObject({
+        id: "gemini-4-hydrogen",
         object: "model",
-        x_agy: SAMPLE_CATALOG_JSON.google.models["gemini-4-hydrogen"],
+        owned_by: "antigravity",
+        family: "gemini",
       });
+      expect(hydrogen?.x_agy).toBeUndefined();
     } finally {
       catalog.close();
       await httpServer.stop();
