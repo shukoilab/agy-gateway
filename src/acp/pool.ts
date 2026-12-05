@@ -43,6 +43,15 @@ export class WorkerPool {
   private reaperTimer: NodeJS.Timeout | null = null;
   private shuttingDown = false;
   private modelsProbed = false;
+  /**
+   * Claims that have reserved a slot but not yet finished `initialize()`.
+   * @invariants Counted against `MAX_TOTAL_WORKERS` so concurrent claims cannot oversubscribe while
+   *   they are suspended on spawn/eviction awaits (verified live: 20 parallel requests produced 18
+   *   live `agy` children against a bound of 12 before this counter existed).
+   */
+  private pendingSpawns = 0;
+  /** Tail of the capacity-decision lock queue; see `acquireSlotLock()`. */
+  private slotLock: Promise<void> = Promise.resolve();
 
   constructor(
     config: GatewayConfig,
@@ -151,33 +160,70 @@ export class WorkerPool {
       throw new PoolOverloadedError("Gateway is shutting down");
     }
 
-    while (this.standby.length > 0) {
-      const w = this.standby.shift();
-      if (w && w.state === "STANDBY") {
-        w.state = "GENERATING";
-        this.replenishStandby();
-        return w;
-      }
-    }
-
-    if (this.allWorkers.size >= this.config.MAX_TOTAL_WORKERS) {
-      const evicted = await this.evictLruIdle();
-      if (!evicted) {
-        throw new PoolOverloadedError();
-      }
-    }
-
-    const worker = new AgyWorker(this.config, this.logger, this.modelRegistry);
-    this.allWorkers.set(worker.id, worker);
+    // Serialize the check-evict-reserve region. `destroyWorker()` drops a worker from `allWorkers`
+    // before its process is gone, so concurrent claims would otherwise each observe free capacity
+    // for the same dying worker and overshoot MAX_TOTAL_WORKERS (verified live: 20 parallel requests
+    // produced 18 `agy` children against a bound of 12).
+    const release = await this.acquireSlotLock();
+    let reserved = false;
     try {
-      await worker.initialize();
-      worker.state = "GENERATING";
-      this.replenishStandby();
-      return worker;
-    } catch (err) {
-      await this.destroyWorker(worker);
-      throw err;
+      while (this.standby.length > 0) {
+        const w = this.standby.shift();
+        if (w && w.state === "STANDBY") {
+          w.state = "GENERATING";
+          this.replenishStandby();
+          release();
+          return w;
+        }
+      }
+
+      if (this.allWorkers.size + this.pendingSpawns >= this.config.MAX_TOTAL_WORKERS) {
+        const evicted = await this.evictLruIdle();
+        if (!evicted) {
+          throw new PoolOverloadedError();
+        }
+      }
+
+      const worker = new AgyWorker(this.config, this.logger, this.modelRegistry);
+      this.allWorkers.set(worker.id, worker);
+      this.pendingSpawns += 1;
+      reserved = true;
+      release();
+      try {
+        await worker.initialize();
+        worker.state = "GENERATING";
+        this.replenishStandby();
+        return worker;
+      } catch (err) {
+        await this.destroyWorker(worker);
+        throw err;
+      } finally {
+        this.pendingSpawns -= 1;
+      }
+    } finally {
+      if (!reserved) release();
     }
+  }
+
+  /**
+   * @purpose Serialize pool capacity decisions across concurrent claims.
+   * @invariants At most one claim is inside the check-evict-reserve region at a time; the returned
+   *   release function is idempotent so both the early-return and error paths can call it.
+   */
+  private async acquireSlotLock(): Promise<() => void> {
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.slotLock;
+    this.slotLock = next;
+    await previous;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      release();
+    };
   }
 
   /**
@@ -288,7 +334,7 @@ export class WorkerPool {
     if (this.shuttingDown) return;
     while (
       this.standby.length + this.initializingStandby.size < this.config.STANDBY_POOL_SIZE &&
-      this.allWorkers.size < this.config.MAX_TOTAL_WORKERS
+      this.allWorkers.size + this.pendingSpawns < this.config.MAX_TOTAL_WORKERS
     ) {
       const worker = new AgyWorker(this.config, this.logger, this.modelRegistry);
       this.allWorkers.set(worker.id, worker);

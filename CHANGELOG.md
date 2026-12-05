@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.15] - 2026-12-06
+
+### Fixed
+- **Empty Upstream Turns:** When `agy` exhausted its retries on an upstream `RESOURCE_EXHAUSTED` it resolved `session/prompt` with `stopReason: "end_turn"`, no chunks and no usage, so the gateway answered HTTP 200 with zero tokens and clients retried the "successful" empty turn forever. Both `/v1/chat/completions` and `/v1/messages` now reject a turn that produced no content, no reasoning, no tool calls **and** billed no tokens, returning `429 rate_limit_exceeded` instead. A turn that billed any token, or returned visible output, is still accepted.
+- **Worker Cap Under Concurrency:** `claimStandbyOrSpawn()` checked `MAX_TOTAL_WORKERS`, awaited eviction/`initialize()` and only then registered the slot, while `destroyWorker()` released the entry before the child process exited. Concurrent claims could therefore each observe the same free capacity (measured live: 21 `agy acp` children against a bound of 12). Capacity decisions are now serialized and in-flight claims are counted against the cap.
+
 ## [4.0.14] - 2026-12-04
 
 ### Added

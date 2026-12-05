@@ -266,4 +266,22 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     const stats = pool.getStats();
     expect(stats.busy).toBe(0);
   });
+
+  it("answers an empty upstream turn with 429 instead of an empty 200 (quota regression)", async () => {
+    // Live failure 2026-12-05 22:5x WIB: `agy` exhausted 8 upstream retries and resolved the ACP
+    // turn with `end_turn`, no chunks and no usage. That used to reach the client as HTTP 200 with
+    // zero tokens, so Hermes retried the "successful" empty turn indefinitely.
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-4-hydrogen",
+        messages: [{ role: "user", content: "EMPTY_TURN" }],
+      }),
+    });
+    expect(res.status).toBe(429);
+    const body = (await res.json()) as { error: { code: string; type: string } };
+    expect(body.error.code).toBe("rate_limit_exceeded");
+    expect(body.error.type).toBe("rate_limit_error");
+  });
 });

@@ -26,6 +26,7 @@ import {
 import { classifyResumeFailure, type MetricsRegistry } from "../metrics.js";
 import { mapAcpUsageToOpenAI, SseWriter } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
+import { assertUpstreamProducedOutput } from "../turn-outcome.js";
 
 /**
  * @purpose Orchestrator for `POST /v1/chat/completions` implementing Pattern C (Route 1 Tool-Result Resume, Route 2 Warm Hit, Route 3 Cold Fallback).
@@ -427,6 +428,13 @@ export async function handleChatCompletions(
   try {
     const turnResult = await turnCompletionPromise;
     if (aborted) return;
+
+    assertUpstreamProducedOutput({
+      toolCallCount: turnResult.toolCalls?.length ?? 0,
+      contentChars: accumulatedContent.length,
+      thoughtChars: accumulatedThought.length,
+      usage: turnResult.outcome?.usage,
+    });
 
     const usage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
     metrics.recordRoute(route);

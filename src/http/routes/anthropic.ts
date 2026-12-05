@@ -23,6 +23,7 @@ import {
   mapOpenAIFinishToAnthropicStopReason,
   mapOpenAIUsageToAnthropic,
 } from "../transform/anthropic.js";
+import { assertUpstreamProducedOutput } from "../turn-outcome.js";
 import type { CompletionDeps } from "./completions.js";
 
 /**
@@ -359,6 +360,13 @@ export async function handleAnthropicMessages(
   try {
     const turnResult = await turnCompletionPromise;
     if (aborted) return;
+
+    assertUpstreamProducedOutput({
+      toolCallCount: turnResult.toolCalls?.length ?? 0,
+      contentChars: accumulatedContent.length,
+      thoughtChars: accumulatedThought.length,
+      usage: turnResult.outcome?.usage,
+    });
 
     const openAiUsage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
     const usage = mapOpenAIUsageToAnthropic(openAiUsage);

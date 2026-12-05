@@ -52,19 +52,26 @@ rl.on("line", (line) => {
   if (method === "initialize") {
     capturedClientInfo = params?.clientInfo ?? null;
     capturedCapabilities = params?.clientCapabilities ?? null;
-    send({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        protocolVersion: 1,
-        agentCapabilities: {
-          loadSession: true,
-          promptCapabilities: { image: true, audio: false, embeddedContext: true },
-          _meta: { antigravity: { systemPrompt: { append: true } } },
+    const delay = Number(process.env.FAKE_AGY_INIT_DELAY_MS ?? 0);
+    const reply = () =>
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: { image: true, audio: false, embeddedContext: true },
+            _meta: { antigravity: { systemPrompt: { append: true } } },
+          },
+          agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
         },
-        agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
-      },
-    });
+      });
+    if (delay > 0) {
+      setTimeout(reply, delay);
+    } else {
+      reply();
+    }
     return;
   }
 
@@ -231,6 +238,18 @@ rl.on("line", (line) => {
               thoughtTokens: 10,
               totalTokens: 15250,
             },
+          },
+        });
+        return;
+      }
+
+      if (text.includes("EMPTY_TURN")) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            stopReason: "end_turn",
+            usage: { inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, totalTokens: 0 },
           },
         });
         return;
