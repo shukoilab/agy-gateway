@@ -50,6 +50,7 @@ export class SseWriter {
   private readonly model: string;
   private roleEmitted = false;
   private closed = false;
+  private deferredHeaders: Record<string, string> | undefined;
 
   constructor(res: ServerResponse, id: string, created: number, model: string) {
     this.res = res;
@@ -60,12 +61,23 @@ export class SseWriter {
 
   public initHeaders(extraHeaders?: Record<string, string>): void {
     if (this.res.headersSent) return;
+    this.deferredHeaders = extraHeaders;
+  }
+
+  /**
+   * @purpose Send the `200 text/event-stream` head right before the first byte is written.
+   * @rationale The head must not be committed eagerly: an upstream failure surfaces as an error
+   *   after the first chunk would have been sent, so deferring lets the gateway answer 429
+   *   instead of a `200` with an empty stream (verified live against a quota-exhausted turn).
+   */
+  private ensureHeaders(): void {
+    if (this.res.headersSent) return;
     this.res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
-      ...extraHeaders,
+      ...this.deferredHeaders,
     });
   }
 
@@ -165,8 +177,38 @@ export class SseWriter {
     this.closed = true;
   }
 
+  /** `true` once the `200` head (or any chunk) reached the socket; an error can no longer retitle it. */
+  public get headersCommitted(): boolean {
+    return this.res.headersSent;
+  }
+
+  /**
+   * @purpose Abandon the stream before any byte was written so the caller can send a real error.
+   * @invariants Only affects a stream whose head is still uncommitted; a committed stream must use
+   *   `failWithError()` instead, or the client would see a truncated `200`.
+   */
+  public discard(): void {
+    if (!this.res.headersSent) this.closed = true;
+  }
+
+  /**
+   * @purpose Deliver an upstream failure inside an already-committed stream.
+   * @param message Safe, non-secret error text; an `error` event is the only signal an OpenAI
+   *   streaming client honours after the `200` head was sent (verified against openai 2.54.0's
+   *   `Stream.__stream__`, which raises `APIError` on any chunk carrying `error`).
+   * @invariants Terminates the stream exactly once and never writes after `[DONE]`.
+   */
+  public failWithError(message: string, type: string, code: string): void {
+    if (this.closed || this.res.writableEnded) return;
+    this.writeChunk({ error: { message, type, param: null, code } });
+    if (!this.res.writableEnded) this.res.write("data: [DONE]\n\n");
+    if (!this.res.writableEnded) this.res.end();
+    this.closed = true;
+  }
+
   private writeChunk(payload: Record<string, unknown>): void {
     if (this.closed || this.res.writableEnded || this.res.destroyed) return;
+    this.ensureHeaders();
     const chunk = {
       id: this.id,
       object: "chat.completion.chunk",

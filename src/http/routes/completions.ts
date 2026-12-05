@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger } from "pino";
 import type { ModelRegistry } from "../../acp/models.js";
 import type { WorkerPool } from "../../acp/pool.js";
-import type { AgyWorker, PromptOutcome } from "../../acp/worker.js";
+import { type AgyWorker, type PromptOutcome, UpstreamRateLimitError } from "../../acp/worker.js";
 import {
   buildColdPromptBlocks,
   buildFramedSystemPrompt,
@@ -26,7 +26,7 @@ import {
 import { classifyResumeFailure, type MetricsRegistry } from "../metrics.js";
 import { mapAcpUsageToOpenAI, SseWriter } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
-import { assertUpstreamProducedOutput } from "../turn-outcome.js";
+import { assertUpstreamProducedOutput, isUpstreamFailureBanner } from "../turn-outcome.js";
 
 /**
  * @purpose Orchestrator for `POST /v1/chat/completions` implementing Pattern C (Route 1 Tool-Result Resume, Route 2 Warm Hit, Route 3 Cold Fallback).
@@ -362,6 +362,17 @@ export async function handleChatCompletions(
       },
       onMessageChunk: (text) => {
         if (settled || aborted) return;
+        // `agy` reports a failed upstream request as assistant content (`end_turn\n⚠ ...\n`), so
+        // the banner must be rejected before it reaches the client — otherwise a quota failure is
+        // delivered as a normal answer and the caller re-sends the turn forever.
+        if (accumulatedContent.length === 0 && isUpstreamFailureBanner(text)) {
+          settled = true;
+          dirty = true;
+          sse?.discard();
+          void activeWorker.cancel();
+          rejectTurn(new UpstreamRateLimitError(text.trim()));
+          return;
+        }
         const result = guard.push(text);
         if (result.emitText) {
           accumulatedContent += result.emitText;
@@ -434,6 +445,7 @@ export async function handleChatCompletions(
       contentChars: accumulatedContent.length,
       thoughtChars: accumulatedThought.length,
       usage: turnResult.outcome?.usage,
+      content: accumulatedContent,
     });
 
     const usage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
@@ -541,6 +553,17 @@ export async function handleChatCompletions(
     }
   } catch (err) {
     await pool.destroyWorker(activeWorker);
+    // A committed stream can no longer carry an HTTP status, so the failure must travel inside it;
+    // otherwise the client sees a `200` that simply ends and treats the turn as a success.
+    if (sse?.headersCommitted) {
+      sse.failWithError(
+        err instanceof Error ? err.message : "Upstream ACP error",
+        err instanceof UpstreamRateLimitError ? "rate_limit_error" : "server_error",
+        err instanceof UpstreamRateLimitError ? err.code : "upstream_error",
+      );
+      reqLog.warn({ err }, "Failed chat completion after stream started");
+      return;
+    }
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);

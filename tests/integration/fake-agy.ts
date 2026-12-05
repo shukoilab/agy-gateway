@@ -243,6 +243,61 @@ rl.on("line", (line) => {
         return;
       }
 
+      if (text.includes("QUOTA_BANNER")) {
+        // Shape verified in the `agy` 1.5.25 binary: `end_turn\n⚠ %s\n`, i.e. the transport error
+        // arrives as ordinary assistant content with zero billed usage.
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n",
+              },
+            },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            stopReason: "end_turn",
+            usage: { inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, totalTokens: 0 },
+          },
+        });
+        return;
+      }
+
+      if (text.includes("PARTIAL_BANNER")) {
+        // A real answer prefix followed by the banner inside ONE chunk: the per-chunk sniff is
+        // anchored and cannot match it, so the commit-time guard must surface the failure.
+        for (const part of ["Here is the plan.\n⚠ RESOURCE_EXHAUSTED (code 429): quota.\n"]) {
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: part },
+              },
+            },
+          });
+        }
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            stopReason: "end_turn",
+            usage: { inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, totalTokens: 0 },
+          },
+        });
+        return;
+      }
+
       if (text.includes("EMPTY_TURN")) {
         send({
           jsonrpc: "2.0",

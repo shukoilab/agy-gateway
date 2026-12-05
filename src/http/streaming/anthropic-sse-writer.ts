@@ -11,6 +11,7 @@ export class AnthropicSseWriter {
   private readonly res: ServerResponse;
   private readonly id: string;
   private readonly model: string;
+  private deferredHeaders: Record<string, string> | undefined;
   private started = false;
   private closed = false;
   private blockIndex = 0;
@@ -24,13 +25,48 @@ export class AnthropicSseWriter {
 
   public initHeaders(extraHeaders?: Record<string, string>): void {
     if (this.res.headersSent) return;
+    this.deferredHeaders = extraHeaders;
+  }
+
+  /**
+   * @purpose Send the `200 text/event-stream` head immediately before the first event.
+   * @rationale Same contract as the OpenAI writer: a failure detected on the first delta must be
+   *   able to answer with a real status code instead of a committed `200` empty stream.
+   */
+  private ensureHeaders(): void {
+    if (this.res.headersSent) return;
     this.res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
-      ...extraHeaders,
+      ...this.deferredHeaders,
     });
+  }
+
+  /** `true` once the `200` head reached the socket; an error can no longer retitle it. */
+  public get headersCommitted(): boolean {
+    return this.res.headersSent;
+  }
+
+  /**
+   * @purpose Abandon the stream before any event was written so the caller can send a real error.
+   * @invariants Only affects a stream whose head is still uncommitted.
+   */
+  public discard(): void {
+    if (!this.res.headersSent) this.closed = true;
+  }
+
+  /**
+   * @purpose Deliver an upstream failure inside an already-committed stream.
+   * @param message Safe, non-secret error text.
+   * @invariants Emits one Anthropic `error` event then stops; never writes after a terminal event.
+   */
+  public failWithError(message: string, type: string): void {
+    if (this.closed || this.res.writableEnded) return;
+    this.writeEvent("error", { type: "error", error: { type, message } });
+    if (!this.res.writableEnded) this.res.end();
+    this.closed = true;
   }
 
   private ensureMessageStart(): void {
@@ -160,6 +196,7 @@ export class AnthropicSseWriter {
 
   private writeEvent(event: string, data: unknown): void {
     if (this.closed || this.res.writableEnded || this.res.destroyed) return;
+    this.ensureHeaders();
     this.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 }

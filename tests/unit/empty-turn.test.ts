@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { UpstreamRateLimitError } from "../../src/acp/worker.js";
-import { assertUpstreamProducedOutput } from "../../src/http/turn-outcome.js";
+import {
+  assertUpstreamProducedOutput,
+  isUpstreamFailureBanner,
+} from "../../src/http/turn-outcome.js";
 
 /**
  * @purpose Regression coverage for the empty-turn guard.
@@ -80,6 +83,20 @@ describe("assertUpstreamProducedOutput", () => {
     ).not.toThrow();
   });
 
+  it("rejects a banner-only turn even though it carries content chars (live quota shape)", () => {
+    const banner =
+      "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n";
+    expect(() =>
+      assertUpstreamProducedOutput({
+        toolCallCount: 0,
+        contentChars: banner.length,
+        thoughtChars: 0,
+        content: banner,
+        usage: { inputTokens: 0, cachedReadTokens: 0, outputTokens: 0, totalTokens: 0 },
+      }),
+    ).toThrow(UpstreamRateLimitError);
+  });
+
   it("accepts an empty-text turn that still billed tokens (refusal/stop)", () => {
     expect(() =>
       assertUpstreamProducedOutput({
@@ -89,5 +106,28 @@ describe("assertUpstreamProducedOutput", () => {
         usage: { inputTokens: 1200, cachedReadTokens: 0, outputTokens: 0 },
       }),
     ).not.toThrow();
+  });
+});
+
+describe("isUpstreamFailureBanner", () => {
+  it("matches the exact banner agy emits as assistant content", () => {
+    expect(
+      isUpstreamFailureBanner(
+        "⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n",
+      ),
+    ).toBe(true);
+  });
+
+  it("accepts the emoji variant and leading whitespace", () => {
+    expect(isUpstreamFailureBanner("  ⚠️ PERMISSION_DENIED (code 403): nope\n")).toBe(true);
+  });
+
+  it("does not match prose that merely mentions an error", () => {
+    expect(isUpstreamFailureBanner("Here is why you saw code 429 earlier:\n")).toBe(false);
+    expect(isUpstreamFailureBanner("The API returned an error (code 429) at 10:00.")).toBe(false);
+  });
+
+  it("does not match a normal answer", () => {
+    expect(isUpstreamFailureBanner("PONG")).toBe(false);
   });
 });

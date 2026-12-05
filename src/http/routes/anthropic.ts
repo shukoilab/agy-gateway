@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { AgyWorker, PromptOutcome } from "../../acp/worker.js";
+import { type AgyWorker, type PromptOutcome, UpstreamRateLimitError } from "../../acp/worker.js";
 import {
   buildColdPromptBlocks,
   buildFramedSystemPrompt,
@@ -23,7 +23,7 @@ import {
   mapOpenAIFinishToAnthropicStopReason,
   mapOpenAIUsageToAnthropic,
 } from "../transform/anthropic.js";
-import { assertUpstreamProducedOutput } from "../turn-outcome.js";
+import { assertUpstreamProducedOutput, isUpstreamFailureBanner } from "../turn-outcome.js";
 import type { CompletionDeps } from "./completions.js";
 
 /**
@@ -291,6 +291,16 @@ export async function handleAnthropicMessages(
       },
       onMessageChunk: (text) => {
         if (settled || aborted) return;
+        // `agy` emits upstream failures as assistant content, so reject the banner before it is
+        // streamed; otherwise a quota failure reaches the client as a normal answer.
+        if (accumulatedContent.length === 0 && isUpstreamFailureBanner(text)) {
+          settled = true;
+          dirty = true;
+          sse?.discard();
+          void activeWorker.cancel();
+          rejectTurn(new UpstreamRateLimitError(text.trim()));
+          return;
+        }
         const result = guard.push(text);
         if (result.emitText) {
           accumulatedContent += result.emitText;
@@ -366,6 +376,7 @@ export async function handleAnthropicMessages(
       contentChars: accumulatedContent.length,
       thoughtChars: accumulatedThought.length,
       usage: turnResult.outcome?.usage,
+      content: accumulatedContent,
     });
 
     const openAiUsage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
@@ -481,6 +492,14 @@ export async function handleAnthropicMessages(
     }
   } catch (err) {
     await pool.destroyWorker(activeWorker);
+    if (sse?.headersCommitted) {
+      sse.failWithError(
+        err instanceof Error ? err.message : "Upstream ACP error",
+        err instanceof UpstreamRateLimitError ? "rate_limit_error" : "api_error",
+      );
+      reqLog.warn({ err }, "Failed messages request after stream started");
+      return;
+    }
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);

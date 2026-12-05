@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.16] - 2026-12-06
+
+### Fixed
+- **Upstream Failure Banner:** `agy` reports a failed upstream request as assistant **content** (`end_turn\n⚠ %s\n`, verified in the 1.5.25 binary), not as an ACP error, so a `RESOURCE_EXHAUSTED (code 429)` reached clients as a normal 200 answer that Hermes stored as the reply and re-sent forever. The banner is now recognised before it is streamed and mapped to `429 rate_limit_exceeded`. Stream headers are deferred until the first byte, so the status is still honest, and a failure after the stream started is delivered as an in-stream `error` event instead of a silently truncated `200`.
+
 ## [4.0.15] - 2026-12-06
 
 ### Fixed

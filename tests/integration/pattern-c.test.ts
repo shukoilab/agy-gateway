@@ -284,4 +284,54 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(body.error.code).toBe("rate_limit_exceeded");
     expect(body.error.type).toBe("rate_limit_error");
   });
+
+  it("fails a banner appended to real text instead of ending a silent 200", async () => {
+    // A banner that follows an answer cannot be recognised per chunk (the sniff is anchored); the
+    // commit-time guard must still tell the client, and a stream already sent reports it in-band.
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-4-hydrogen",
+        stream: true,
+        messages: [{ role: "user", content: "PARTIAL_BANNER" }],
+      }),
+    });
+    const text = await res.text();
+    // Whether the chunk boundary lets the sniff catch it (429) or only the commit-time guard does
+    // (in-band error), the client must never receive a silent success.
+    if (res.status === 200) {
+      expect(text).toContain('"error"');
+      expect(text).toContain("rate_limit_exceeded");
+    } else {
+      expect(res.status).toBe(429);
+    }
+  });
+
+  it("answers an agy failure banner streamed as content with 429, not a 200 answer", async () => {
+    // Live failure 2026-12-06 01:37 WIB: the upstream 429 arrived as assistant CONTENT
+    // (`end_turn\n⚠ RESOURCE_EXHAUSTED (code 429): ...\n`). A content-length check passed it, and
+    // the client stored the banner as the model's reply and re-sent the turn.
+    for (const stream of [false, true]) {
+      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "gemini-4-hydrogen",
+          stream,
+          messages: [{ role: "user", content: "QUOTA_BANNER" }],
+        }),
+      });
+      if (stream) {
+        // The head is deferred until a byte is written, so the banner never commits a 200 stream.
+        expect(res.status).toBe(429);
+        const body = (await res.json()) as { error: { code: string } };
+        expect(body.error.code).toBe("rate_limit_exceeded");
+      } else {
+        expect(res.status).toBe(429);
+        const body = (await res.json()) as { error: { type: string } };
+        expect(body.error.type).toBe("rate_limit_error");
+      }
+    }
+  });
 });
