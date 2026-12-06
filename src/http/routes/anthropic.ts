@@ -276,11 +276,16 @@ export async function handleAnthropicMessages(
         resolveTurn({ finishReason: "tool_calls", toolCalls: calls });
       },
       () => {
+        // `settled` is already true once the turn was answered with `finish_reason: "tool_calls"`;
+        // the worker is then parked awaiting a result that never came. Destroy it here, or it
+        // holds its slot until the reaper notices (verified live: two such workers saturated a
+        // `MAX_TOTAL_WORKERS=2` pool and every later request got 503 until a restart).
+        dirty = true;
         if (!settled) {
           settled = true;
-          dirty = true;
           rejectTurn(new Error("Suspended tool call timed out"));
         }
+        void pool.destroyWorker(activeWorker);
       },
     );
 

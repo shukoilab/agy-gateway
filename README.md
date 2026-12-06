@@ -126,6 +126,7 @@ node --env-file=.env dist/index.js
 | `SESSION_CLOSE_TIMEOUT_MS` | `1000` | Graceful ACP `session/close` timeout during teardown |
 | `WORKER_SIGKILL_GRACE_MS` | `2000` | Grace period between `SIGTERM` and `SIGKILL` |
 | `SUSPENDED_TOOL_TIMEOUT_MS` | `300000` | Max wait for a `SUSPENDED_ON_TOOL` worker (5m) |
+| `SUSPENDED_SLOT_TTL_MS` | `120000` | Max time a suspended worker may hold a pool slot after its turn returned `tool_calls`; keeps one abandoned session from starving the pool |
 | `TOOL_BATCH_WINDOW_MS` | `25` | Micro-batch window for parallel MCP tool calls |
 | `PROMPT_TIMEOUT_MS` | `600000` | Hard timeout per `session/prompt` turn (10m) |
 | `COMPACT_TIMEOUT_MS` | `60000` | Timeout for background `/compact` |

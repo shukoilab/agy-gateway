@@ -375,15 +375,28 @@ export class WorkerPool {
    * @purpose Evict the least-recently-used idle worker, keeping its session resumable.
    */
   private async evictLruIdle(): Promise<boolean> {
+    // A worker parked in `SUSPENDED_ON_TOOL` is awaiting a tool result the client never sent
+    // (it answered `finish_reason: "tool_calls"` and walked away, or the turn was aborted while
+    // suspended). With `MAX_TOTAL_WORKERS` such workers, the pool can never admit another claim:
+    // verified live, `healthz` reported `total: 2, standby: 0, idle: 0, suspended: 2` with
+    // `MAX_TOTAL_WORKERS=2`, and every later request got `503 server_overloaded` forever.
+    // Only an EXPIRED suspension may be evicted here; an in-flight tool call stays untouched.
+    const now = Date.now();
     let oldest: AgyWorker | null = null;
     for (const w of this.allWorkers.values()) {
-      if (w.state === "IDLE" && (!oldest || w.lastUsedAt < oldest.lastUsedAt)) {
+      const evictable =
+        w.state === "IDLE"
+          ? true
+          : w.state === "SUSPENDED_ON_TOOL" &&
+            now - w.lastUsedAt > this.config.SUSPENDED_SLOT_TTL_MS;
+      if (evictable && (!oldest || w.lastUsedAt < oldest.lastUsedAt)) {
         oldest = w;
       }
     }
     if (!oldest) return false;
+    const wasIdle = oldest.state === "IDLE";
     oldest.state = "DESTROYING";
-    await this.destroyWorker(oldest, { keepResumable: true });
+    await this.destroyWorker(oldest, { keepResumable: wasIdle });
     return true;
   }
 
@@ -391,14 +404,21 @@ export class WorkerPool {
     const now = Date.now();
     const expired: AgyWorker[] = [];
     for (const w of this.allWorkers.values()) {
-      if (w.state === "IDLE" && now - w.lastUsedAt > this.config.WARM_SESSION_TTL_MS) {
-        expired.push(w);
-      }
+      const idleExpired =
+        w.state === "IDLE" && now - w.lastUsedAt > this.config.WARM_SESSION_TTL_MS;
+      // A suspended worker whose caller never returned a tool result would otherwise hold its
+      // slot forever (see `evictLruIdle`). Its session is unusable for reuse — the model is mid
+      // tool call — so it is torn down without being kept resumable.
+      const suspendedExpired =
+        w.state === "SUSPENDED_ON_TOOL" && now - w.lastUsedAt > this.config.SUSPENDED_SLOT_TTL_MS;
+      if (idleExpired || suspendedExpired) expired.push(w);
     }
     for (const w of expired) {
-      if (w.state === "IDLE") w.state = "DESTROYING";
+      if (w.state === "DESTROYING") continue;
+      const wasIdle = w.state === "IDLE";
+      w.state = "DESTROYING";
       // Clean idle session: keep its ACP session resumable after the process is gone.
-      await this.destroyWorker(w, { keepResumable: true });
+      await this.destroyWorker(w, { keepResumable: wasIdle });
     }
   }
 

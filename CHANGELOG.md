@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.18] - 2026-12-06
+
+### Fixed
+- **Suspended Workers Starving the Pool:** A turn answered with `finish_reason: "tool_calls"` leaves its worker parked in `SUSPENDED_ON_TOOL` awaiting a tool result. When the caller never returned one, the worker kept its slot forever: `evictLruIdle()` and `reapExpiredIdle()` only considered `IDLE`. Observed live with `MAX_TOTAL_WORKERS=2` — `healthz` reported `total: 2, standby: 0, idle: 0, suspended: 2` and every subsequent request got `503 {"code":"server_overloaded"}`, which ended OpenCode session `ses_db4631114f…` as a failed turn, while `agy usage` showed the quota untouched. Expired suspensions are now evictable and reaped, a tool timeout destroys its worker immediately, and a new `SUSPENDED_SLOT_TTL_MS` (default `120000`) bounds how long a parked worker may hold a slot, independently of the long MCP patience in `SUSPENDED_TOOL_TIMEOUT_MS`. Verified live: `suspended: 2 → 0` automatically at the TTL with no restart, and the next request returned `200`.
+
 ## [4.0.17] - 2026-12-06
 
 ### Fixed

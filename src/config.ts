@@ -30,6 +30,16 @@ const envSchema = z
     MAX_TOTAL_WORKERS: z.coerce.number().int().min(1).max(100).default(12),
     WARM_SESSION_TTL_MS: z.coerce.number().int().min(1000).default(900_000),
     SUSPENDED_TOOL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(300_000),
+    /**
+     * How long a worker may HOLD ITS POOL SLOT while parked in `SUSPENDED_ON_TOOL` after its turn
+     * was already answered with `finish_reason: "tool_calls"`.
+     * @rationale `SUSPENDED_TOOL_TIMEOUT_MS` is the MCP client's patience (long, so Route 1 can
+     *   wait for a slow tool); it cannot also bound how long the slot is held, or one abandoned
+     *   session starves the whole pool (verified live: `MAX_TOTAL_WORKERS=2` with
+     *   `suspended: 2` answered `503` to every request for 50 minutes). This second bound is
+     *   deliberately shorter and independent.
+     */
+    SUSPENDED_SLOT_TTL_MS: z.coerce.number().int().min(1000).default(120_000),
     TOOL_BATCH_WINDOW_MS: z.coerce.number().int().min(0).max(5000).default(25),
     PROMPT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(600_000),
     COMPACT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(60_000),
