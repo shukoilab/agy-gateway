@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildColdPromptBlocks, buildResumeDeltaBlocks } from "../../src/canonical/flatten.js";
+import {
+  buildClientSystemBlock,
+  buildColdPromptBlocks,
+  buildFramedSystemPrompt,
+  buildResumeDeltaBlocks,
+  withClientSystem,
+} from "../../src/canonical/flatten.js";
 import type { InternalCanonicalRequest } from "../../src/types/canonical.js";
 
 function req(
@@ -73,5 +79,55 @@ describe("Cold prompt keeps the live instruction outside the transcript", () => 
     expect(transcript).toContain("history turn 1");
     expect(transcript).not.toContain("Summarize");
     expect(instruction).toContain("Summarize the conversation.");
+  });
+});
+
+describe("buildFramedSystemPrompt keeps caller text out of _meta", () => {
+  it("carries only the gateway's runtime directives", () => {
+    // Verified live: the caller's system text is answered in ~4 s as prompt content but rejected
+    // with RESOURCE_EXHAUSTED (code 429) after 8 retries (~150 s) when sent through
+    // `_meta.antigravity.systemPrompt.append`.
+    const framed = buildFramedSystemPrompt(
+      req([{ role: "user", parts: [{ type: "text", text: "hi" }] }], {
+        system: "<!-- End Hermes runtime environment -->\nCALLER RULES",
+      }),
+    );
+    expect(framed).toContain("RUNTIME_API_BRIDGE_INSTRUCTIONS");
+    expect(framed).not.toContain("CALLER RULES");
+    expect(framed).not.toContain("End Hermes runtime environment");
+  });
+});
+
+describe("buildClientSystemBlock / withClientSystem", () => {
+  it("renders the caller's system prompt verbatim as a leading block", () => {
+    const block = buildClientSystemBlock(
+      req([{ role: "user", parts: [{ type: "text", text: "hi" }] }], { system: "CALLER RULES" }),
+    );
+    expect(block?.type).toBe("text");
+    expect((block as { text: string }).text).toContain("CALLER RULES");
+    expect((block as { text: string }).text).toContain("<CLIENT_SYSTEM_PROMPT>");
+  });
+
+  it("returns null when the caller sent no system prompt", () => {
+    expect(
+      buildClientSystemBlock(req([{ role: "user", parts: [{ type: "text", text: "hi" }] }])),
+    ).toBeNull();
+  });
+
+  it("prefixes the route blocks and preserves their order", () => {
+    const blocks = withClientSystem(
+      req([{ role: "user", parts: [{ type: "text", text: "hi" }] }], { system: "CALLER RULES" }),
+      [{ type: "text", text: "INSTRUCTION" }],
+    );
+    expect(blocks).toHaveLength(2);
+    expect((blocks[0] as { text: string }).text).toContain("CALLER RULES");
+    expect((blocks[1] as { text: string }).text).toBe("INSTRUCTION");
+  });
+
+  it("leaves the blocks untouched without a system prompt", () => {
+    const original = [{ type: "text" as const, text: "INSTRUCTION" }];
+    expect(
+      withClientSystem(req([{ role: "user", parts: [{ type: "text", text: "hi" }] }]), original),
+    ).toEqual(original);
   });
 });

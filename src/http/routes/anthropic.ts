@@ -6,6 +6,7 @@ import {
   buildFramedSystemPrompt,
   buildResumeDeltaBlocks,
   buildUserContentBlocks,
+  withClientSystem,
 } from "../../canonical/flatten.js";
 import { canonicalizeArguments, fingerprintMessage } from "../../canonical/hash.js";
 import { normalizeRequest, RequestValidationError } from "../../canonical/normalize.js";
@@ -328,11 +329,15 @@ export async function handleAnthropicMessages(
         CanonicalMessage,
         { role: "user" }
       >;
-      promptPromise = activeWorker.sendPrompt(buildUserContentBlocks(lastMsg));
+      promptPromise = activeWorker.sendPrompt(
+        withClientSystem(icr, buildUserContentBlocks(lastMsg)),
+      );
     } else if (route === "session_resume") {
-      promptPromise = activeWorker.sendPrompt(buildResumeDeltaBlocks(icr, resumeDeltaStart));
+      promptPromise = activeWorker.sendPrompt(
+        withClientSystem(icr, buildResumeDeltaBlocks(icr, resumeDeltaStart)),
+      );
     } else if (route === "cold_fallback") {
-      promptPromise = activeWorker.sendPrompt(buildColdPromptBlocks(icr));
+      promptPromise = activeWorker.sendPrompt(withClientSystem(icr, buildColdPromptBlocks(icr)));
     }
 
     if (!promptPromise) {

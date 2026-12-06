@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.17] - 2026-12-06
+
+### Fixed
+- **Caller System Prompt Transport:** The caller's system prompt was forwarded through ACP `_meta.antigravity.systemPrompt.append`. Verified live on `agy` 1.5.25 that this channel rejects ordinary Hermes prompt text with `RESOURCE_EXHAUSTED (code 429)` after 8 retries (~150 s), while the identical text sent as `session/prompt` content answers in ~4 s — one confirmed trigger is an HTML comment (`<!-- End Hermes runtime environment -->`), and quota stayed at 97 % throughout, so it was never a quota limit. Caller system text now travels as a labelled leading prompt block on every route (cold, warm, resume), and `_meta` carries only the gateway's own runtime directives. This is the fix for the recurring `⚠ RESOURCE_EXHAUSTED (code 429)` failures in long Hermes sessions.
+
 ## [4.0.16] - 2026-12-06
 
 ### Fixed

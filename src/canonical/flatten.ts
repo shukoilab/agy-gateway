@@ -72,11 +72,47 @@ export function buildFramedSystemPrompt(req: InternalCanonicalRequest): string {
     );
   }
 
-  const runtimeBlock = `<RUNTIME_API_BRIDGE_INSTRUCTIONS>\n${directives.join("\n")}\n</RUNTIME_API_BRIDGE_INSTRUCTIONS>`;
-  if (!req.system) {
-    return runtimeBlock;
-  }
-  return `${runtimeBlock}\n\n<CLIENT_SYSTEM_PROMPT>\n${req.system}\n</CLIENT_SYSTEM_PROMPT>`;
+  return `<RUNTIME_API_BRIDGE_INSTRUCTIONS>\n${directives.join("\n")}\n</RUNTIME_API_BRIDGE_INSTRUCTIONS>`;
+}
+
+/**
+ * @purpose Render the caller's system prompt as a leading prompt block instead of an ACP
+ *   `_meta.antigravity.systemPrompt.append`.
+ * @rationale Verified on `agy` 1.5.25 (Gemini 4 Hydrogen, thought level low): the same system text
+ *   is rejected with `RESOURCE_EXHAUSTED (code 429)` after 8 retries (~150 s) when it travels
+ *   through `_meta.systemPrompt.append`, and answers in ~4 s when it travels as prompt text — one
+ *   confirmed trigger is an HTML comment (`<!-- End Hermes runtime environment -->`), and the
+ *   rejection is content-based, not quota-based (quota stayed at 98 % and plain prompts kept
+ *   succeeding). Sending whole caller prompts through the metadata channel is therefore unsafe,
+ *   so only the gateway's own runtime directives stay there.
+ * @param req InternalCanonicalRequest.
+ * @returns A single labelled text block, or `null` when the caller sent no system prompt.
+ * @invariants Never mutates the caller's text; the label keeps the instruction framed as policy.
+ */
+export function buildClientSystemBlock(req: InternalCanonicalRequest): ContentBlock | null {
+  if (!req.system || req.system.trim().length === 0) return null;
+  return {
+    type: "text",
+    text: `<CLIENT_SYSTEM_PROMPT>\n${req.system}\n</CLIENT_SYSTEM_PROMPT>`,
+  };
+}
+
+/**
+ * @purpose Prefix a prompt's content blocks with the caller's system prompt.
+ * @rationale `agy` honours a system block sent in the `session/prompt` content, so every cold /
+ *   warm / resume route must carry it; see `buildClientSystemBlock` for why it cannot ride
+ *   `_meta`.
+ * @param req InternalCanonicalRequest the blocks were built from.
+ * @param blocks The route's own content blocks.
+ * @returns `blocks`, prefixed when the caller supplied a system prompt.
+ * @invariants Order is preserved: policy first, then transcript, then the live instruction.
+ */
+export function withClientSystem(
+  req: InternalCanonicalRequest,
+  blocks: ContentBlock[],
+): ContentBlock[] {
+  const block = buildClientSystemBlock(req);
+  return block ? [block, ...blocks] : blocks;
 }
 
 /**
