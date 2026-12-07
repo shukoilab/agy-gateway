@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.20] - 2026-12-07
+
+### Fixed
+- **Pool Refused Requests While Every Slot Was Parked:** A tool-heavy client parks a worker on *every* step, so with `MAX_TOTAL_WORKERS=2` both slots sat in `SUSPENDED_ON_TOOL` and any later request got `503 {"code":"server_overloaded"}` for the full 120 s slot TTL — including the summary request that would have shrunk the session, which is why a 515-step OpenCode session ended in `compaction.failed: "Compaction produced no summary"` even though the upstream compaction itself was healthy (verified: `/compact` on a 73 k-token session returns a summary in ~3 s). A parked suspension older than the batch window is now evictable, so the pool serves the request in front of it; a worker that is actually generating is never sacrificed. Verified live at thought level `low`: with every slot parked, a plain request and a tool-heavy conversation followed by a summary both returned `200` in 3–5 s instead of `503`.
+
 ## [4.0.19] - 2026-12-07
 
 ### Fixed

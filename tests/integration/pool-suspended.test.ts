@@ -72,12 +72,34 @@ describe("Pool recovers workers stuck awaiting a tool result", () => {
     });
   }, 30_000);
 
-  it("never evicts a suspension that is still within its tool timeout", async () => {
+  it("still admits a claim when EVERY slot is parked, instead of refusing it", async () => {
+    // Live failure (2026-12-07, OpenCode session ses_db4363210ffemvwjgI23ZbxTvD): a tool-heavy
+    // session parks a worker on every step, so with `MAX_TOTAL_WORKERS=2` both slots sat in
+    // `SUSPENDED_ON_TOOL` and every later request — including the summary request that would
+    // shrink the session — got `503 server_overloaded` for the whole 120 s slot TTL.
     await withPool(async (pool) => {
       await parkSuspended(pool, config.MAX_TOTAL_WORKERS);
-      // Freshly parked, so the caller may still deliver the tool result.
-      await expect(pool.claimStandbyOrSpawn()).rejects.toThrow(/saturated|overload/i);
       expect(pool.getStats().suspended).toBe(config.MAX_TOTAL_WORKERS);
+
+      // Past the batching grace, but far inside SUSPENDED_SLOT_TTL_MS: an older parked turn must
+      // be given up so the pool can serve the request in front of it.
+      await new Promise((r) => setTimeout(r, config.TOOL_BATCH_WINDOW_MS * 2 + 400));
+
+      const worker = await pool.claimStandbyOrSpawn();
+      expect(worker.state).toBe("GENERATING");
+      expect(pool.getStats().total).toBeLessThanOrEqual(config.MAX_TOTAL_WORKERS);
+    });
+  }, 30_000);
+
+  it("never evicts a worker that is actively generating", async () => {
+    await withPool(async (pool) => {
+      for (let i = 0; i < config.MAX_TOTAL_WORKERS; i += 1) {
+        const w = await pool.claimStandbyOrSpawn();
+        w.state = "GENERATING";
+      }
+      // In-flight work is never sacrificed, however full the pool is.
+      await expect(pool.claimStandbyOrSpawn()).rejects.toThrow(/saturated|overload/i);
+      expect(pool.getStats().busy).toBe(config.MAX_TOTAL_WORKERS);
     });
   }, 30_000);
 });

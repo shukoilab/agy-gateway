@@ -374,21 +374,30 @@ export class WorkerPool {
   /**
    * @purpose Evict the least-recently-used idle worker, keeping its session resumable.
    */
+  /**
+   * @purpose Free one pool slot so a new claim can be admitted.
+   * @rationale An IDLE worker is cheap to lose, so it goes first. When every slot is parked in
+   *   `SUSPENDED_ON_TOOL` — a client that answers `finish_reason: "tool_calls"` and walks away does
+   *   this on EVERY step of a tool-heavy session — refusing the new request is the wrong answer:
+   *   verified live, two such workers against `MAX_TOTAL_WORKERS=2` made `healthz` report
+   *   `suspended: 2` and every later request `503 server_overloaded` until the 120 s slot TTL
+   *   elapsed, which starved the client's own compaction of the very session that needed it.
+   *   A parked suspension older than the batch window is therefore evictable immediately; ending
+   *   the older turn costs no data because the client already received its `tool_calls` response,
+   *   and its ACP session is deliberately NOT kept resumable (it is mid tool call).
+   * @returns `true` when a slot was freed, `false` when nothing may be evicted.
+   * @invariants Never evicts a `GENERATING`/`COMPACTING` worker; a suspension younger than the
+   *   batch window is left alone so a genuinely live tool call can still be answered.
+   */
   private async evictLruIdle(): Promise<boolean> {
-    // A worker parked in `SUSPENDED_ON_TOOL` is awaiting a tool result the client never sent
-    // (it answered `finish_reason: "tool_calls"` and walked away, or the turn was aborted while
-    // suspended). With `MAX_TOTAL_WORKERS` such workers, the pool can never admit another claim:
-    // verified live, `healthz` reported `total: 2, standby: 0, idle: 0, suspended: 2` with
-    // `MAX_TOTAL_WORKERS=2`, and every later request got `503 server_overloaded` forever.
-    // Only an EXPIRED suspension may be evicted here; an in-flight tool call stays untouched.
     const now = Date.now();
+    const parkedGraceMs = Math.max(this.config.TOOL_BATCH_WINDOW_MS * 2, 250);
     let oldest: AgyWorker | null = null;
     for (const w of this.allWorkers.values()) {
       const evictable =
-        w.state === "IDLE"
-          ? true
-          : w.state === "SUSPENDED_ON_TOOL" &&
-            now - w.lastUsedAt > this.config.SUSPENDED_SLOT_TTL_MS;
+        w.state === "IDLE" ||
+        (w.state === "SUSPENDED_ON_TOOL" &&
+          now - w.lastUsedAt > Math.min(parkedGraceMs, this.config.SUSPENDED_SLOT_TTL_MS));
       if (evictable && (!oldest || w.lastUsedAt < oldest.lastUsedAt)) {
         oldest = w;
       }
