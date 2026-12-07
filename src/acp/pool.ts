@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { SessionIndex, type StoredSession } from "../canonical/session-index.js";
 import type { GatewayConfig } from "../config.js";
 import type { ReverseMcpBridge } from "../mcp/bridge.js";
+import { parkedGraceMsOf, SETTLE_MS } from "../mcp/protocol.js";
 import type { ModelRegistry } from "./models.js";
 import { AgyWorker } from "./worker.js";
 
@@ -391,7 +392,7 @@ export class WorkerPool {
    */
   private async evictLruIdle(): Promise<boolean> {
     const now = Date.now();
-    const parkedGraceMs = Math.max(this.config.TOOL_BATCH_WINDOW_MS * 2, 250);
+    const parkedGraceMs = parkedGraceMsOf(SETTLE_MS);
     let oldest: AgyWorker | null = null;
     for (const w of this.allWorkers.values()) {
       const evictable =

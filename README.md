@@ -127,7 +127,6 @@ node --env-file=.env dist/index.js
 | `WORKER_SIGKILL_GRACE_MS` | `15000` | Grace period between `SIGTERM` and `SIGKILL` (15s) |
 | `SUSPENDED_TOOL_TIMEOUT_MS` | `3600000` | Max wait for a `SUSPENDED_ON_TOOL` worker (1h, for long tool runs) |
 | `SUSPENDED_SLOT_TTL_MS` | `900000` | Max time a suspended worker may hold a pool slot after its turn returned `tool_calls` (15m); older suspensions become evictable so a burst is never refused |
-| `TOOL_BATCH_WINDOW_MS` | `25` | Micro-batch window for parallel MCP tool calls |
 | `PROMPT_TIMEOUT_MS` | `7200000` | Hard timeout per `session/prompt` turn (2h, for long agentic turns) |
 | `COMPACT_TIMEOUT_MS` | `1200000` | Timeout for background `/compact` (20m) |
 | `COMPACTION_THRESHOLD` | `0.70` | Context ratio (`used/size`) triggering `/compact`; 0.70 leaves headroom before a client-side limit |
@@ -135,9 +134,8 @@ node --env-file=.env dist/index.js
 | `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload (10 MiB) |
 | `IMAGE_FETCH_TIMEOUT_MS` | `60000` | Remote image fetch timeout (60s) |
 | `ALLOW_PRIVATE_IMAGE_URLS` | `false` | Allow private/loopback image URLs (SSRF guard toggle) |
-| `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` (`X-Agy-Ignored-Params` is always emitted when applicable) |
+| `EXPOSE_DEBUG_HEADERS` | `false` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` (off by default: the route reveals cache-hit vs cold-replay internals). `X-Agy-Ignored-Params` is always emitted when applicable |
 | `DEFAULT_THOUGHT_LEVEL` | `medium` | Default reasoning level when omitted (`low`/`medium`/`high`/`xhigh`) |
-| `SUMMARIZE_WITHOUT_TOOLS` | `true` | Withdraw tools when the final instruction asks for a summary and forbids tool use, so a compaction turn cannot answer with a tool call |
 | `MODEL_PREFIX_TO_STRIP` | `antigravity/` | Optional provider prefix stripped from model IDs |
 | `MODELS_DEV_CATALOG_ENABLED` | `true` | Enable `models.dev` metadata enrichment |
 | `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | `models.dev` catalog JSON URL |

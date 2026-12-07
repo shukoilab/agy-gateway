@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { canonicalJsonStringify } from "../canonical/hash.js";
 import type { OpenAIToolCall, ToolDefinition } from "../types/openai.js";
 import { constantTimeEquals } from "../utils/crypto.js";
+import { SETTLE_MS } from "./protocol.js";
 
 /**
  * @purpose Loopback Reverse-MCP Tool Bridge managing tool suspension, micro-batching, `toolSummary` stripping, and Route 1 resumption.
@@ -29,10 +30,11 @@ interface WorkerBridgeRegistration {
   secret: string;
   tools: ToolDefinition[];
   parallelToolCalls: boolean;
-  batchWindowMs: number;
   suspendedTimeoutMs: number;
   batchBuffer: DeferredToolCall[];
   batchTimer: NodeJS.Timeout | null;
+  /** Idle period after the last `tools/call` before the batch is considered complete. */
+  settleMs: number;
   onFlushBatch: ((calls: OpenAIToolCall[]) => void) | null;
   onTimeout: (() => void) | null;
 }
@@ -75,7 +77,6 @@ export class ReverseMcpBridge {
     tools: ToolDefinition[],
     options: {
       parallelToolCalls: boolean;
-      batchWindowMs: number;
       suspendedTimeoutMs: number;
     },
   ): void {
@@ -84,10 +85,10 @@ export class ReverseMcpBridge {
       secret,
       tools,
       parallelToolCalls: options.parallelToolCalls,
-      batchWindowMs: options.batchWindowMs,
       suspendedTimeoutMs: options.suspendedTimeoutMs,
       batchBuffer: [],
       batchTimer: null,
+      settleMs: SETTLE_MS,
       onFlushBatch: null,
       onTimeout: null,
     });
@@ -163,13 +164,18 @@ export class ReverseMcpBridge {
       this.suspendedByToolCallId.set(toolCallId, deferred);
       reg.batchBuffer.push(deferred);
 
-      if (!reg.parallelToolCalls || reg.batchWindowMs <= 0) {
+      if (!reg.parallelToolCalls) {
+        // The client answers tool calls one turn at a time anyway; no coalescing to do.
         this.flushBatch(reg);
-      } else if (!reg.batchTimer) {
+      } else {
+        // Drain: push the deadline forward on every pending call, so the batch is flushed only once
+        // the sibling fan-out has actually stopped. A fixed window started on the first call would
+        // split a slow fan-out in two, and the route drops every flush after the first.
+        if (reg.batchTimer) clearTimeout(reg.batchTimer);
         reg.batchTimer = setTimeout(() => {
           reg.batchTimer = null;
           this.flushBatch(reg);
-        }, reg.batchWindowMs);
+        }, reg.settleMs);
       }
     });
   }

@@ -4,6 +4,7 @@ import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk/unstable";
 import type { Logger } from "pino";
 import { RequestValidationError } from "../canonical/normalize.js";
+import { enforcePromptBudget, PROMPT_BUDGET_TOKENS } from "../canonical/prompt-budget.js";
 import type { GatewayConfig } from "../config.js";
 import type { AcpUsagePayload } from "../http/streaming/sse-writer.js";
 import type { ThoughtLevel } from "../types/canonical.js";
@@ -543,6 +544,13 @@ export class AgyWorker {
 
   /**
    * @purpose Execute `session/prompt` on the active session with explicit PROMPT_TIMEOUT_MS guard.
+   * @rationale The prompt is passed through `enforcePromptBudget` here, not in the routes: every
+   *   route (OpenAI, Anthropic, warm, resume, cold) and therefore every client funnels into this
+   *   one call, so a single guard covers all of them and cannot be bypassed by a new route.
+   * @param prompt Content blocks for this turn; the last one is the live instruction.
+   * @param timeoutMs Turn timeout; defaults to `PROMPT_TIMEOUT_MS`.
+   * @returns The turn's stop reason and usage.
+   * @invariants Rejects when no session is active or one prompt is already in flight.
    */
   public sendPrompt(
     prompt: acp.ContentBlock[],
@@ -554,6 +562,14 @@ export class AgyWorker {
     if (this.activePromptPromise !== null) {
       return Promise.reject(new Error("Worker already has an active prompt"));
     }
+    const { blocks, estimatedTokens, elidedChars } = enforcePromptBudget(prompt);
+    if (elidedChars > 0) {
+      this.logger.warn(
+        { elidedChars, estimatedTokens, budgetTokens: PROMPT_BUDGET_TOKENS, blocks: blocks.length },
+        "prompt exceeded the agy token budget; middle sections elided",
+      );
+    }
+    prompt = blocks;
     this.lastUsedAt = Date.now();
     const ctx = this.ctx;
     const sessionId = this.sessionId;

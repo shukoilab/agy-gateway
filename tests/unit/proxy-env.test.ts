@@ -41,7 +41,9 @@ describe("AGY_HTTP_PROXY", () => {
     expect(loadConfig({ AGY_HTTP_PROXY: PROXY }).AGY_HTTP_PROXY).toBe(PROXY);
   });
 
-  it("rejects a non-URL proxy value at startup", () => {
-    expect(() => loadConfig({ AGY_HTTP_PROXY: "not a url" })).toThrow();
+  it("drops a non-URL proxy value instead of refusing to boot", () => {
+    // A lost proxy degrades egress; a dead process serves nothing. The value is discarded so an old
+    // .env copied from another deployment can never stop this gateway from starting.
+    expect(loadConfig({ AGY_HTTP_PROXY: "not a url" }).AGY_HTTP_PROXY).toBe("");
   });
 });

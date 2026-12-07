@@ -22,7 +22,6 @@ describe("Anthropic Messages API Integration (fake-agy)", () => {
     AGY_BIN_ARGS: fakeAgyPath,
     STANDBY_POOL_SIZE: "1",
     MAX_TOTAL_WORKERS: "4",
-    TOOL_BATCH_WINDOW_MS: "0",
     LOG_LEVEL: "silent",
   });
 

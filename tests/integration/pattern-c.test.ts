@@ -21,8 +21,10 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     AGY_BIN_ARGS: fakeAgyPath,
     STANDBY_POOL_SIZE: "1",
     MAX_TOTAL_WORKERS: "4",
-    TOOL_BATCH_WINDOW_MS: "0",
     LOG_LEVEL: "silent",
+    // Routing assertions below read X-Agy-Route, which is off by default (it reveals cache-hit vs
+    // cold-replay internals). Opt in here rather than flipping the production default.
+    EXPOSE_DEBUG_HEADERS: "true",
   });
 
   const logger = createLogger("silent");

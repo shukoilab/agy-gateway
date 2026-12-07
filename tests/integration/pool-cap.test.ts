@@ -24,7 +24,6 @@ describe("Worker pool hard cap under concurrency", () => {
     AGY_BIN_ARGS: fakeAgyPath,
     STANDBY_POOL_SIZE: "0",
     MAX_TOTAL_WORKERS: "3",
-    TOOL_BATCH_WINDOW_MS: "0",
     LOG_LEVEL: "silent",
     FAKE_AGY_INIT_DELAY_MS: "120",
   });

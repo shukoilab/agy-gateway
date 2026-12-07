@@ -372,7 +372,9 @@ export async function normalizeRequest(
         : [req.stop];
 
   const maxOutputTokens = req.max_completion_tokens ?? req.max_tokens ?? null;
-  const withdrawTools = config.SUMMARIZE_WITHOUT_TOOLS && isSummarizeWithoutToolsRequest(req);
+  // Not configurable on purpose: a summarisation turn that forbids tools must not receive any, or
+  // the client reports "Compaction produced no summary" (verified live on a 1,039-message session).
+  const withdrawTools = isSummarizeWithoutToolsRequest(req);
   const toolChoice: InternalCanonicalRequest["toolChoice"] = withdrawTools
     ? "none"
     : (req.tool_choice ?? null);

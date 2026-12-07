@@ -4,6 +4,7 @@ import { ModelRegistry } from "../../src/acp/models.js";
 import { WorkerPool } from "../../src/acp/pool.js";
 import { type GatewayConfig, loadConfig } from "../../src/config.js";
 import { ReverseMcpBridge } from "../../src/mcp/bridge.js";
+import { SETTLE_MS } from "../../src/mcp/protocol.js";
 import { createLogger } from "../../src/utils/logger.js";
 
 /**
@@ -28,7 +29,6 @@ describe("Pool recovers workers stuck awaiting a tool result", () => {
     STANDBY_POOL_SIZE: "0",
     MAX_TOTAL_WORKERS: "2",
     SUSPENDED_SLOT_TTL_MS: "1000",
-    TOOL_BATCH_WINDOW_MS: "0",
     LOG_LEVEL: "silent",
   });
 
@@ -83,7 +83,7 @@ describe("Pool recovers workers stuck awaiting a tool result", () => {
 
       // Past the batching grace, but far inside SUSPENDED_SLOT_TTL_MS: an older parked turn must
       // be given up so the pool can serve the request in front of it.
-      await new Promise((r) => setTimeout(r, config.TOOL_BATCH_WINDOW_MS * 2 + 400));
+      await new Promise((r) => setTimeout(r, SETTLE_MS * 2 + 400));
 
       const worker = await pool.claimStandbyOrSpawn();
       expect(worker.state).toBe("GENERATING");

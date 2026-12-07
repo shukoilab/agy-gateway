@@ -160,7 +160,6 @@ export async function handleAnthropicMessages(
     if (useMcp) {
       bridge.registerWorker(worker.id, worker.secret, icr.tools, {
         parallelToolCalls: icr.parallelToolCalls,
-        batchWindowMs: config.TOOL_BATCH_WINDOW_MS,
         suspendedTimeoutMs: config.SUSPENDED_TOOL_TIMEOUT_MS,
       });
     }
@@ -195,7 +194,6 @@ export async function handleAnthropicMessages(
     if (useMcp) {
       bridge.registerWorker(worker.id, worker.secret, icr.tools, {
         parallelToolCalls: icr.parallelToolCalls,
-        batchWindowMs: config.TOOL_BATCH_WINDOW_MS,
         suspendedTimeoutMs: config.SUSPENDED_TOOL_TIMEOUT_MS,
       });
     }
