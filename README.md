@@ -120,33 +120,33 @@ node --env-file=.env dist/index.js
 | `ACP_CLIENT_TITLE` | `Zed` | ACP `clientInfo.title` fingerprint |
 | `ACP_CLIENT_VERSION` | `1.30.2+stable.398.610ea4b8de1c6e887f03563f067278002f41256e` | ACP `clientInfo.version` fingerprint |
 | `SANDBOX_CWD` | `/tmp/agy-gateway-sandbox` | Sandbox `cwd` for `agy` sessions (created read-only) |
-| `STANDBY_POOL_SIZE` | `2` | Pre-initialized Tier-1 standby workers (≤ `MAX_TOTAL_WORKERS`) |
-| `MAX_TOTAL_WORKERS` | `12` | Hard cap on concurrent `agy` processes |
-| `WARM_SESSION_TTL_MS` | `900000` | Idle TTL in ms for Tier-2 workers (15m) |
-| `SESSION_CLOSE_TIMEOUT_MS` | `1000` | Graceful ACP `session/close` timeout during teardown |
-| `WORKER_SIGKILL_GRACE_MS` | `2000` | Grace period between `SIGTERM` and `SIGKILL` |
-| `SUSPENDED_TOOL_TIMEOUT_MS` | `300000` | Max wait for a `SUSPENDED_ON_TOOL` worker (5m) |
-| `SUSPENDED_SLOT_TTL_MS` | `120000` | Max time a suspended worker may hold a pool slot after its turn returned `tool_calls`; keeps one abandoned session from starving the pool |
+| `STANDBY_POOL_SIZE` | `8` | Pre-initialized Tier-1 standby workers (≤ `MAX_TOTAL_WORKERS`); match it to `MAX_TOTAL_WORKERS` so a parallel burst is served without spawning |
+| `MAX_TOTAL_WORKERS` | `8` | Hard cap on concurrent `agy` processes; tuned for a 4-core/16 GB coding box (~260 MB per worker) |
+| `WARM_SESSION_TTL_MS` | `3600000` | Idle TTL in ms for Tier-2 workers (1h for long coding sessions) |
+| `SESSION_CLOSE_TIMEOUT_MS` | `15000` | Graceful ACP `session/close` timeout during teardown (15s) |
+| `WORKER_SIGKILL_GRACE_MS` | `15000` | Grace period between `SIGTERM` and `SIGKILL` (15s) |
+| `SUSPENDED_TOOL_TIMEOUT_MS` | `3600000` | Max wait for a `SUSPENDED_ON_TOOL` worker (1h, for long tool runs) |
+| `SUSPENDED_SLOT_TTL_MS` | `900000` | Max time a suspended worker may hold a pool slot after its turn returned `tool_calls` (15m); older suspensions become evictable so a burst is never refused |
 | `TOOL_BATCH_WINDOW_MS` | `25` | Micro-batch window for parallel MCP tool calls |
-| `PROMPT_TIMEOUT_MS` | `600000` | Hard timeout per `session/prompt` turn (10m) |
-| `COMPACT_TIMEOUT_MS` | `60000` | Timeout for background `/compact` |
-| `COMPACTION_THRESHOLD` | `0.85` | Context ratio (`used/size`) triggering `/compact` |
+| `PROMPT_TIMEOUT_MS` | `7200000` | Hard timeout per `session/prompt` turn (2h, for long agentic turns) |
+| `COMPACT_TIMEOUT_MS` | `1200000` | Timeout for background `/compact` (20m) |
+| `COMPACTION_THRESHOLD` | `0.70` | Context ratio (`used/size`) triggering `/compact`; 0.70 leaves headroom before a client-side limit |
 | `MAX_REQUEST_BODY_BYTES` | `52428800` | Max HTTP JSON body size (50 MiB) |
 | `MAX_IMAGE_BYTES` | `10485760` | Max decoded image payload (10 MiB) |
-| `IMAGE_FETCH_TIMEOUT_MS` | `10000` | Remote image fetch timeout |
+| `IMAGE_FETCH_TIMEOUT_MS` | `60000` | Remote image fetch timeout (60s) |
 | `ALLOW_PRIVATE_IMAGE_URLS` | `false` | Allow private/loopback image URLs (SSRF guard toggle) |
 | `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` (`X-Agy-Ignored-Params` is always emitted when applicable) |
 | `DEFAULT_THOUGHT_LEVEL` | `medium` | Default reasoning level when omitted (`low`/`medium`/`high`/`xhigh`) |
 | `MODEL_PREFIX_TO_STRIP` | `antigravity/` | Optional provider prefix stripped from model IDs |
 | `MODELS_DEV_CATALOG_ENABLED` | `true` | Enable `models.dev` metadata enrichment |
 | `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | `models.dev` catalog JSON URL |
-| `MODELS_DEV_CATALOG_TIMEOUT_MS` | `5000` | Catalog fetch timeout |
+| `MODELS_DEV_CATALOG_TIMEOUT_MS` | `15000` | Catalog fetch timeout (15s) |
 | `MODELS_DEV_CATALOG_TTL_MS` | `3600000` | Catalog cache TTL (1h) |
 | `ANTHROPIC_MODEL_ALIASES` | `{}` | JSON map of Anthropic model aliases → AGY model IDs |
 | `LOG_LEVEL` | `info` | Pino log level |
 | `SESSION_REUSE_ENABLED` | `true` | Enable prefix-proven `session/resume`; `false` restores the cold-replay baseline |
-| `SESSION_RESUME_TIMEOUT_MS` | `5000` | Hard timeout for one `session/resume` round-trip |
-| `SESSION_INDEX_MAX_ENTRIES` | `64` | Max resumable sessions in the bounded index |
+| `SESSION_RESUME_TIMEOUT_MS` | `15000` | Hard timeout for one `session/resume` round-trip (15s) |
+| `SESSION_INDEX_MAX_ENTRIES` | `256` | Max resumable sessions in the bounded index |
 | `SESSION_INDEX_MAX_BYTES` | `8388608` | Max fingerprint bytes in the resume index (8 MiB) |
 | `SESSION_RESUME_MIN_DELTA_MESSAGES` | `1` | Minimum new trailing messages before resuming |
 | `EXPOSE_METRICS_ENDPOINT` | `true` | Expose `GET /metrics` JSON counters |

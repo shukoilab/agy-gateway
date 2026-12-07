@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.21] - 2026-12-07
+
+### Changed
+- **Production-Tuned Defaults For Coding Agents:** Shipped `.env.example` now sizes the pool and timeouts for long agentic work instead of the old short-turn values: `STANDBY_POOL_SIZE=8` and `MAX_TOTAL_WORKERS=8` (matched, so a parallel burst is served from warm workers — measured 8/8 concurrent requests `200` in ~5 s on a 4-core/16 GB box at ~260 MB per `agy` child), `WARM_SESSION_TTL_MS=3600000`, `SUSPENDED_TOOL_TIMEOUT_MS=3600000`, `SUSPENDED_SLOT_TTL_MS=900000`, `PROMPT_TIMEOUT_MS=7200000`, `COMPACT_TIMEOUT_MS=1200000`, `COMPACTION_THRESHOLD=0.70`, `SESSION_RESUME_TIMEOUT_MS=15000`, `SESSION_INDEX_MAX_ENTRIES=256`, and longer teardown/image/catalog timeouts. Verified live at thought level `low`: with all 8 slots parked by tool turns, a plain request still answered `200` in 3.7 s.
+
 ## [4.0.20] - 2026-12-07
 
 ### Fixed
