@@ -10,11 +10,17 @@ import type { AcpUsagePayload } from "./streaming/sse-writer.js";
  *   quota failure (observed live: an 80-char `⚠ RESOURCE_EXHAUSTED (code 429): ...` was stored as
  *   the assistant reply while the same turn billed zero tokens).
  * @param text Candidate line (leading whitespace is kept by the stop-sequence guard).
- * @returns `true` when `text` is exactly that banner, i.e. a warning carrying an HTTP code.
+ * @returns `true` when `text` is exactly that banner: a warning carrying an HTTP code, or
+ *   `agy`'s executor-construction failure.
  * @invariants Only an anchored banner matches; prose that merely mentions errors does not.
  */
 export function isUpstreamFailureBanner(text: string): boolean {
-  return /^\s*⚠️?\s+\S.*\(code \d{3}\)/.test(text);
+  // Two shapes reach assistant content, both verified against agy 1.5.25:
+  //   "⚠ RESOURCE_EXHAUSTED (code 429): ..."      (upstream refused the request)
+  //   "⚠ failed to construct executor: ..."        (agy could not build the turn, e.g. duplicate
+  //      tool names: observed live as 'tool name conflict: multiple tools resolved with name
+  //      "mcp_bridge_grep"', delivered as a 200 with empty content and zero billed tokens).
+  return /^\s*⚠️?\s+(\S.*\(code \d{3}\)|failed to construct executor)/.test(text);
 }
 
 /**

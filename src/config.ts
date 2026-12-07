@@ -58,6 +58,22 @@ const envSchema = z
       .default("true")
       .transform((v) => v === "true"),
     DEFAULT_THOUGHT_LEVEL: z.enum(["low", "medium", "high", "xhigh"]).default("medium"),
+    /**
+     * Withdraw tools from a summarisation/compaction turn that asks the model not to use them.
+     * @rationale Some clients (OpenCode's `/compact`) send a compaction prompt that literally says
+     *   "Do not continue the task or call tools" while still attaching their full tool set. On a
+     *   long tool-heavy history the model follows the dominant pattern and answers with a tool
+     *   call, so the client reports `Compaction produced no summary` (verified: 1,039-message
+     *   session, `finish_reason: "tool_calls"`, 0 output tokens). Withdrawing the tools makes it
+     *   deterministic: the same payload then returns a real summary (`finish: "stop"`, 1,218
+     *   chars) because `agy` has nothing to call.
+     * @invariants Only fires when the trailing instruction both asks for a summary and forbids tool
+     *   use; an explicit `tool_choice` from the caller always wins.
+     */
+    SUMMARIZE_WITHOUT_TOOLS: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
     MODEL_PREFIX_TO_STRIP: z.string().default("antigravity/"),
     MODELS_DEV_CATALOG_ENABLED: z
       .enum(["true", "false"])

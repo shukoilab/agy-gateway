@@ -151,6 +151,10 @@ export async function handleChatCompletions(
       toolResultIds: trailingTools.map((t) => t.toolCallId),
       hasMetadataSuffix: toolTurn?.metadataSuffix != null,
       tools: icr.tools.length,
+      // `tool_choice` decides whether a summarisation request may answer with a tool call; without
+      // it in the log a client-side "Compaction produced no summary" is undiagnosable.
+      toolChoice: icr.toolChoice,
+      stream: Boolean(parsedReq.data.stream),
     },
     "incoming request shape",
   );

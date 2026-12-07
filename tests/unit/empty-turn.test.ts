@@ -127,6 +127,16 @@ describe("isUpstreamFailureBanner", () => {
     expect(isUpstreamFailureBanner("The API returned an error (code 429) at 10:00.")).toBe(false);
   });
 
+  it("matches agy's executor-construction failure banner", () => {
+    // Observed live while replaying a real compaction request: duplicate MCP tool names made agy
+    // answer with this text as content and 0 output tokens, which the client read as success.
+    expect(
+      isUpstreamFailureBanner(
+        ' \u26a0 failed to construct executor: tool name conflict: multiple tools resolved with name "mcp_bridge_grep"',
+      ),
+    ).toBe(true);
+  });
+
   it("does not match a normal answer", () => {
     expect(isUpstreamFailureBanner("PONG")).toBe(false);
   });

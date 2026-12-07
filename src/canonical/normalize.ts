@@ -175,6 +175,68 @@ async function resolveImagePart(url: string, config: GatewayConfig): Promise<Can
 }
 
 /**
+ * @purpose Decide whether this turn is a summarisation/compaction request that forbids tool use.
+ * @rationale OpenCode's `/compact` sends
+ *   "You MUST summarize the conversation above into a structured summary … Do not continue the
+ *   task or call tools. Return only the structured summary…" while still attaching every tool.
+ *   On a long tool-heavy history the model follows the dominant pattern and answers with a tool
+ *   call, and the client then reports `Compaction produced no summary` (verified live: a
+ *   1,039-message session returned `finish_reason: "tool_calls"` with 0 output tokens).
+ *   Detecting that exact instruction lets the gateway withdraw the tools for that one turn.
+ * @param req Parsed request.
+ * @returns `true` only when the trailing instruction asks for a summary AND forbids tools.
+ * @invariants An explicit caller `tool_choice` always wins; the check only looks at the final user
+ *   instruction and requires both halves of the pattern, so ordinary coding turns never match.
+ */
+export function isSummarizeWithoutToolsRequest(req: ChatCompletionRequest): boolean {
+  if (req.tool_choice !== undefined && req.tool_choice !== null) return false;
+  const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
+  if (!lastUser) return false;
+  const text =
+    typeof lastUser.content === "string"
+      ? lastUser.content
+      : (lastUser.content ?? [])
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join("\n");
+  if (text.length === 0 || text.length > 8_000) return false;
+  const asksForSummary = /\bsummar(y|ise|ize|izing|ising)\b/i.test(text);
+  const forbidsTools = /\b(do not|don't|never)\b[^.]{0,40}\b(call|use)\b[^.]{0,20}\btools?\b/i.test(
+    text,
+  );
+  return asksForSummary && forbidsTools;
+}
+
+/**
+ * @purpose The one-line user turn left behind after a summarisation instruction moves to the
+ *   system prompt.
+ * @rationale `agy` ignores an instruction that is the last user message on a long history and
+ *   answers "I cannot continue without tools" (verified with the tools withdrawn); a short user
+ *   nudge plus the full instruction in the system prompt makes it produce the summary instead.
+ * @invariants Static text: it must not restate the request, so the client's own wording stays
+ *   authoritative and nothing about compaction is revealed in the summary.
+ */
+const SUMMARIZE_NUDGE = "Follow the system instruction and reply now.";
+
+/**
+ * @purpose Read the text of the final canonical user turn, if it is a plain text turn.
+ * @rationale Used only to relocate a summarisation instruction from the user turn into the system
+ *   prompt for the `withdrawTools` case.
+ * @param messages Canonical messages, mutated by the caller after this returns.
+ * @returns Joined text of the last user turn, or `null` when the last turn is not user text.
+ * @invariants Pure; the last message is not removed here, the caller decides that.
+ */
+function lastUserInstructionOf(messages: CanonicalMessage[]): string | null {
+  const last = messages.at(-1);
+  if (last?.role !== "user") return null;
+  const text = last.parts
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+  return text.length === 0 ? null : text;
+}
+
+/**
  * @purpose Normalize a validated OpenAI ChatCompletionRequest into an InternalCanonicalRequest.
  * @param req Parsed ChatCompletionRequest.
  * @param config Gateway configuration.
@@ -310,22 +372,41 @@ export async function normalizeRequest(
         : [req.stop];
 
   const maxOutputTokens = req.max_completion_tokens ?? req.max_tokens ?? null;
-  const toolChoice = req.tool_choice ?? null;
+  const withdrawTools = config.SUMMARIZE_WITHOUT_TOOLS && isSummarizeWithoutToolsRequest(req);
+  const toolChoice: InternalCanonicalRequest["toolChoice"] = withdrawTools
+    ? "none"
+    : (req.tool_choice ?? null);
+
+  // A summarisation instruction delivered as the LAST USER TURN is swallowed by a long tool-heavy
+  // history: with the tools withdrawn the model answers "I cannot continue without tools" instead
+  // of summarising (verified on a 1,033-message replay). Moving the same instruction into the
+  // system prompt and leaving a one-line user nudge behind makes it follow the format on `low`
+  // effort (4/4 runs, all template headings present, 0 tool calls).
+  let effectiveSystem = canonicalSystem;
+  if (withdrawTools) {
+    const instruction = lastUserInstructionOf(canonicalMessages);
+    if (instruction !== null) {
+      canonicalMessages.pop();
+      effectiveSystem = [canonicalSystem, instruction].filter((t) => t.length > 0).join("\n\n");
+      canonicalMessages.push({ role: "user", parts: [{ type: "text", text: SUMMARIZE_NUDGE }] });
+    }
+  }
   const responseFormat = req.response_format ?? null;
 
   const configHash = computeConfigHash({
     model,
     thoughtLevel,
-    tools: canonicalTools,
+    tools: withdrawTools ? [] : canonicalTools,
     toolChoice,
     responseFormat,
   });
   return {
     model,
     thoughtLevel,
-    system: canonicalSystem,
+    system: effectiveSystem,
     messages: canonicalMessages,
-    tools: canonicalTools,
+    // Withdrawn for a summarisation turn so `agy` cannot answer with a tool call.
+    tools: withdrawTools ? [] : canonicalTools,
     toolChoice,
     responseFormat,
     parallelToolCalls: req.parallel_tool_calls ?? true,
@@ -335,7 +416,7 @@ export async function normalizeRequest(
     includeUsage: req.stream_options?.include_usage ?? false,
     ignoredParams,
     configHash,
-    systemLines: systemLineHashesOf(canonicalSystem),
+    systemLines: systemLineHashesOf(effectiveSystem),
     fingerprints: fingerprintMessages(canonicalMessages),
   };
 }

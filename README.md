@@ -137,6 +137,7 @@ node --env-file=.env dist/index.js
 | `ALLOW_PRIVATE_IMAGE_URLS` | `false` | Allow private/loopback image URLs (SSRF guard toggle) |
 | `EXPOSE_DEBUG_HEADERS` | `true` | Emit `X-Agy-Route` / `X-Agy-Worker-Id` (`X-Agy-Ignored-Params` is always emitted when applicable) |
 | `DEFAULT_THOUGHT_LEVEL` | `medium` | Default reasoning level when omitted (`low`/`medium`/`high`/`xhigh`) |
+| `SUMMARIZE_WITHOUT_TOOLS` | `true` | Withdraw tools when the final instruction asks for a summary and forbids tool use, so a compaction turn cannot answer with a tool call |
 | `MODEL_PREFIX_TO_STRIP` | `antigravity/` | Optional provider prefix stripped from model IDs |
 | `MODELS_DEV_CATALOG_ENABLED` | `true` | Enable `models.dev` metadata enrichment |
 | `MODELS_DEV_CATALOG_URL` | `https://models.dev/api.json?type=all` | `models.dev` catalog JSON URL |
