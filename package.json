@@ -1,6 +1,6 @@
 {
   "name": "agy-gateway",
-  "version": "4.0.20",
+  "version": "4.0.21",
   "description": "OpenAI and Anthropic compatible HTTP gateway for agy ACP",
   "license": "MIT",
   "keywords": [
