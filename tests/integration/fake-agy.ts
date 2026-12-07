@@ -226,6 +226,9 @@ rl.on("line", (line) => {
             },
           },
         });
+        // `agy` answers `session/prompt` BEFORE the last `tools/call` resolves: it returns once it
+        // has decided to call the tool. Emitting the result first would let the gateway observe
+        // usage that a real agent has not reported yet.
         send({
           jsonrpc: "2.0",
           id,

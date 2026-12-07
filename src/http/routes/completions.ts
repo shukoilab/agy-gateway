@@ -75,6 +75,37 @@ function toolResumeRejectReason(
   return null;
 }
 
+/**
+ * @purpose Compact an over-threshold worker's session once its turn is over.
+ * @rationale Compaction was previously considered only on the plain-text completion path, so a
+ *   tool-heavy session — whose turns all end in `tool_calls` — could grow without ever compacting
+ *   and then fail in the CLIENT's own compaction with "produced no summary" (verified: a 515-step
+ *   OpenCode session). Calling this from the tool path closes that gap.
+ * @param worker The worker that just finished a turn.
+ * @returns Nothing; the compaction runs in the background and destroys the worker if it fails.
+ * @invariants A worker whose prompt is still in flight is left alone (`compact()` refuses), and a
+ *   worker below the threshold is untouched.
+ */
+export function maybeCompactWorker(
+  worker: AgyWorker,
+  pool: WorkerPool,
+  config: GatewayConfig,
+): void {
+  if (worker.contextSize <= 0) return;
+  if (worker.contextUsed / worker.contextSize < config.COMPACTION_THRESHOLD) return;
+  // Compaction rewrites upstream context: the stored prefix no longer describes it.
+  pool.forgetResumableSession(worker.sessionId);
+  worker.state = "COMPACTING";
+  void worker.compact().then((ok) => {
+    if (ok) {
+      worker.state = "IDLE";
+      worker.lastUsedAt = Date.now();
+    } else {
+      void pool.destroyWorker(worker);
+    }
+  });
+}
+
 export async function handleChatCompletions(
   rawBody: unknown,
   res: ServerResponse,
@@ -344,7 +375,20 @@ export async function handleChatCompletions(
         suspendedOnTool = true;
         activeWorker.state = "SUSPENDED_ON_TOOL";
         activeWorker.expectedToolCallIds = calls.map((c) => c.id);
-        resolveTurn({ finishReason: "tool_calls", toolCalls: calls });
+        // The context grows on tool turns too, and a tool-heavy session can run hundreds of them.
+        // Compaction used to be considered only after a plain text turn, so such a session never
+        // compacted and then died in the CLIENT's own compaction with "produced no summary"
+        // (verified: 515-step session, all steps reporting zero usage). Trigger the check here as
+        // well; `compact()` bails when a prompt is still active, so this is safe while suspended.
+        maybeCompactWorker(activeWorker, pool, config);
+        // `session/prompt` has not returned yet, so there is no `outcome`; `agy` reports the
+        // turn's usage on that response but the client must not wait for it. Report the previous
+        // sample instead of a silent zero (see `AgyWorker.lastTurnUsage`).
+        resolveTurn({
+          finishReason: "tool_calls",
+          toolCalls: calls,
+          outcome: { stopReason: "tool_calls", usage: activeWorker.usageForInFlightToolTurn() },
+        });
       },
       () => {
         // `settled` is already true once the turn was answered with `finish_reason: "tool_calls"`;
@@ -529,17 +573,7 @@ export async function handleChatCompletions(
         activeWorker.contextSize > 0 &&
         activeWorker.contextUsed / activeWorker.contextSize >= config.COMPACTION_THRESHOLD
       ) {
-        // Compaction rewrites upstream context: the stored prefix no longer describes it.
-        pool.forgetResumableSession(activeWorker.sessionId);
-        activeWorker.state = "COMPACTING";
-        void activeWorker.compact().then((ok) => {
-          if (ok) {
-            activeWorker.state = "IDLE";
-            activeWorker.lastUsedAt = Date.now();
-          } else {
-            void pool.destroyWorker(activeWorker);
-          }
-        });
+        maybeCompactWorker(activeWorker, pool, config);
       } else {
         activeWorker.state = "IDLE";
         activeWorker.lastUsedAt = Date.now();

@@ -151,6 +151,38 @@ export class AgyWorker {
   public configHash: string | null = null;
   public expectedToolCallIds: string[] = [];
   public activePromptPromise: Promise<PromptOutcome> | null = null;
+  /**
+   * Usage of the in-flight `session/prompt`, filled the moment `agy` answers.
+   * @rationale A tool-calling turn is resolved to the client as soon as the MCP batch flushes —
+   *   before `session/prompt` returns — so the route cannot read `outcome.usage` for it. `agy`
+   *   DOES report usage on that response (verified against 1.5.25: a tool turn returned
+   *   `totalTokens: 13341`), and dropping it made OpenCode record `input: 0` for every step of
+   *   tool-heavy sessions (515/515 steps of one live session), i.e. a broken context meter.
+   */
+  public lastTurnUsage: AcpUsagePayload | undefined;
+
+  /**
+   * The usage a tool-call turn should report when `session/prompt` has not answered yet.
+   * @rationale `lastTurnUsage` is only filled once `session/prompt` resolves, which on a tool turn
+   *   happens AFTER the turn was already answered to the client — so the very first tool step of
+   *   every worker had nothing to report and OpenCode stored `input: 0`. The ACP `usage_update`
+   *   notification arrives while the turn streams and carries the real context size, so it is the
+   *   only figure available at that instant.
+   * @returns The last completed turn's usage, else a usage built from the live context counter,
+   *   else `undefined` when the agent has reported neither.
+   * @invariants Never invents output tokens; only the prompt side is derived from `contextUsed`.
+   */
+  public usageForInFlightToolTurn(): AcpUsagePayload | undefined {
+    if (this.lastTurnUsage) return this.lastTurnUsage;
+    if (this.contextUsed <= 0) return undefined;
+    return {
+      inputTokens: this.contextUsed,
+      cachedReadTokens: 0,
+      outputTokens: 0,
+      thoughtTokens: 0,
+      totalTokens: this.contextUsed,
+    };
+  }
   public lastUsedAt = Date.now();
   public contextUsed = 0;
   public contextSize = 1_048_576;
@@ -542,6 +574,7 @@ export class AgyWorker {
           clearTimeout(timer);
           this.lastUsedAt = Date.now();
           const res = raw as unknown as { stopReason?: string; usage?: AcpUsagePayload };
+          this.lastTurnUsage = res.usage;
           resolve({
             stopReason: res.stopReason ?? "end_turn",
             usage: res.usage,

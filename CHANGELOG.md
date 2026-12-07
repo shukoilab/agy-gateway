@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.19] - 2026-12-07
+
+### Fixed
+- **Usage Lost On Tool Turns:** A turn that ended in a tool call was answered as soon as the MCP batch flushed, which is *before* the ACP `session/prompt` response that carries usage. Every such step therefore reported zero tokens. Measured on an OpenCode `oc-agy` session (`ses_db4363210ffemvwjgI23ZbxTvD`, "Perbaikan hr-ai sesuai docs"): **515 of 515** assistant steps were stored with `tokens: {input: 0, output: 0, reasoning: 0, cache: 0}`, so the client's context meter read zero for the whole session. Tool turns now report the worker's latest sample, falling back to the live `usage_update` context counter for the very first step (verified live at thought level `low`: tool steps reported `prompt_tokens` 4373 and 4452 instead of 0).
+- **No Compaction On Tool-Heavy Sessions:** Compaction was only considered after a plain-text turn, so a session whose turns all end in `tool_calls` never compacted, grew without bound, and then failed in the client's own compaction with `compaction.failed: "Compaction produced no summary"` — the terminal state of the session above. The threshold check now also runs on the tool path (safe while suspended, since `compact()` refuses an in-flight prompt).
+
 ## [4.0.18] - 2026-12-06
 
 ### Fixed
