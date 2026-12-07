@@ -59,29 +59,40 @@ jobs:
       - name: Unit & Integration Tests
         run: pnpm run test
 
-      - name: Determine release version (bootstrap or patch bump)
+      # Release state is derived from the repository and the registry, never from package.json
+      # alone. A run that failed after `chore(release): vX` (for example a transient
+      # "remote unpack failed" on GitHub's side) must not treat vX as still pending: doing so
+      # pushed a duplicate bump and died on a non-fast-forward.
+      - name: Determine release version
         id: version
         run: |
           CURRENT_VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
-          CURRENT_TAG="v${CURRENT_VERSION}"
-          if git rev-parse "${CURRENT_TAG}" >/dev/null 2>&1; then
+          LATEST_TAG=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1 | sed 's/^v//')
+          NPM_LATEST=$(npm view agy-gateway version 2>/dev/null || true)
+          echo "current=${CURRENT_VERSION} tag=${LATEST_TAG:-none} npm=${NPM_LATEST:-none}"
+
+          echo "version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "bumped=false" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v${CURRENT_VERSION}" 2>/dev/null)" ] ||
+             [ "$CURRENT_VERSION" = "${NPM_LATEST}" ]; then
+            # The current version is already released: patch-bump above the highest known version.
+            HIGHEST=$(printf '%s\n%s\n%s\n' "$CURRENT_VERSION" "$LATEST_TAG" "$NPM_LATEST" |
+              grep -v '^$' | sort -V | tail -n1)
             NEXT_VERSION=$(node -e '
               const fs = require("node:fs");
+              const m = /^(\d+)\.(\d+)\.(\d+)/.exec(process.argv[1]);
+              if (!m) throw new Error("Invalid semver: " + process.argv[1]);
+              const next = m[1] + "." + m[2] + "." + (Number(m[3]) + 1);
               const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(pkg.version);
-              if (!m) throw new Error(`Invalid semver: ${pkg.version}`);
-              const next = `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
               pkg.version = next;
               fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
               process.stdout.write(next);
-            ')
+            ' "$HIGHEST")
             echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
             echo "tag=v${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
             echo "bumped=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
-            echo "tag=${CURRENT_TAG}" >> "$GITHUB_OUTPUT"
-            echo "bumped=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Commit version bump if bumped
@@ -91,22 +102,46 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package.json
           git commit -m "chore(release): ${{ steps.version.outputs.tag }}"
-          git push origin HEAD:main
+          # main may have moved since checkout; rebase and retry instead of failing the release.
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push attempt ${i} failed; retrying"
+            sleep 10
+          done
+          echo "could not push the version bump"
+          exit 1
 
       - name: Create and push tag
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${{ steps.version.outputs.tag }}" -m "Release ${{ steps.version.outputs.tag }}"
-          git push origin "${{ steps.version.outputs.tag }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "tag ${TAG} already exists locally; nothing to create"
+          else
+            git tag -a "$TAG" -m "Release ${TAG}"
+          fi
+          # GitHub occasionally rejects a pushed pack with "remote unpack failed: index-pack
+          # failed" — transient on their side. Retry before giving up.
+          for i in 1 2 3; do
+            if git push origin "$TAG"; then exit 0; fi
+            echo "tag push attempt ${i} failed; retrying"
+            sleep 15
+          done
+          echo "could not push tag ${TAG}"
+          exit 1
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" \
-            --title "${{ steps.version.outputs.tag }}" \
-            --generate-notes
+          TAG="${{ steps.version.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release ${TAG} already exists"
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
 
       - name: Build package
         run: pnpm run build
@@ -114,4 +149,10 @@ jobs:
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm publish --no-git-checks
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          if npm view "agy-gateway@${VERSION}" version >/dev/null 2>&1; then
+            echo "agy-gateway@${VERSION} is already published"
+          else
+            pnpm publish --no-git-checks
+          fi

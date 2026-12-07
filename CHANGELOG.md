@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.22] - 2026-12-07
+
+### Fixed
+- **Release Workflow Is Now Idempotent:** Release state is derived from the repository and the registry (newest `v*` tag, `npm view agy-gateway version`, and whether the current version is already tagged) instead of `package.json` alone. A run that dies after `chore(release): vX` — GitHub's `remote unpack failed: index-pack failed` on the tag push did exactly that — no longer treats `vX` as pending, pushes a duplicate bump, and fails with a non-fast-forward. The bump commit now rebases onto `origin/main` and retries, the tag push and tag creation retry, and the GitHub release and npm publish skip when that version already exists.
+
 ## [4.0.21] - 2026-12-07
 
 ### Changed
