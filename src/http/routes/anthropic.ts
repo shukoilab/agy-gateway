@@ -17,7 +17,7 @@ import type { CanonicalMessage, RouteType } from "../../types/canonical.js";
 import type { FinishReason, OpenAIToolCall } from "../../types/openai.js";
 import { classifyResumeFailure } from "../metrics.js";
 import { AnthropicSseWriter } from "../streaming/anthropic-sse-writer.js";
-import { mapAcpUsageToOpenAI } from "../streaming/sse-writer.js";
+import { clampUsageToContext, mapAcpUsageToOpenAI } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
 import {
   anthropicToOpenAIRequest,
@@ -400,12 +400,16 @@ export async function handleAnthropicMessages(
       content: accumulatedContent,
     });
 
-    const openAiUsage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
+    const openAiUsage = clampUsageToContext(
+      mapAcpUsageToOpenAI(turnResult.outcome?.usage),
+      activeWorker.contextSize,
+      activeWorker.contextUsed,
+    );
     const usage = mapOpenAIUsageToAnthropic(openAiUsage);
     metrics.recordRoute(route);
     metrics.recordUsage(
-      turnResult.outcome?.usage?.inputTokens ?? 0,
-      turnResult.outcome?.usage?.cachedReadTokens ?? 0,
+      openAiUsage.prompt_tokens - openAiUsage.prompt_tokens_details.cached_tokens,
+      openAiUsage.prompt_tokens_details.cached_tokens,
       openAiUsage.completion_tokens,
     );
     const stopReason = mapOpenAIFinishToAnthropicStopReason(

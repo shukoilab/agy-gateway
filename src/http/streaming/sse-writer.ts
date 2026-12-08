@@ -219,3 +219,55 @@ export class SseWriter {
     this.res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   }
 }
+
+/**
+ * Bound a reported prompt size by the context window `agy` itself advertised.
+ * @rationale `agy` 1.5.25 can resolve `session/prompt` with a usage payload whose
+ *   `inputTokens + cachedReadTokens` is impossible for the model it is serving: observed live
+ *   (session ses 4e434837, model gemini-4-hydrogen) as prompt_tokens 1,627,658 with
+ *   cached_tokens 1,493,304 while the same worker tracked `used: 129,175 / size: 1,048,576` in its
+ *   own `usage_update`, and while the largest message in the 167-message request was 54,225 chars.
+ *   The prefix-sum of the preceding turns in that worker (52,825 → 128,116, 15 distinct prefixes)
+ *   equals 1,515,001, i.e. the figure is the cumulative cache volume of the whole session rather
+ *   than one request. A per-request probe on the same build (3 turns) reported cached_tokens
+ *   1804 then 1886 — never a growing total — so the field is per-request in the normal case and
+ *   only this one turn was abnormal. Left unclamped, that number is propagated into API `usage`
+ *   and into the `/metrics` counters, so every downstream harness bills 1.6M tokens for one prompt.
+ * @param mapped Usage already converted from ACP.
+ * @param contextSize Context window advertised for the model; `0`/undefined means unknown.
+ * @param contextUsed Tokens the worker itself tracked for this request (`usage_update.used`).
+ * @returns The same usage when it fits, otherwise one bounded by `contextSize` with the overflow
+ *   itemised under `prompt_tokens_details.impossible_tokens`.
+ * @invariants Never invents a value: only shrinks a reported prompt size down to the advertised
+ *   window, keeps the cached/un-cached split proportional, and leaves `completion_tokens` alone
+ *   (output is not bounded by the input window). Idempotent: a fitting usage is returned as-is
+ *   without adding `impossible_tokens`.
+ */
+export function clampUsageToContext(
+  mapped: OpenAIUsage,
+  contextSize?: number,
+  contextUsed?: number,
+): OpenAIUsage {
+  if (!contextSize || contextSize <= 0) return mapped;
+  const promptTokens = mapped.prompt_tokens;
+  if (promptTokens <= contextSize) return mapped;
+
+  // Prefer the worker's own tracker when it is smaller: it is measured per request (`used` in the
+  // `usage_update`), while the bogus figure counts the whole session's cache volume.
+  const limit =
+    typeof contextUsed === "number" && contextUsed > 0 && contextUsed < contextSize
+      ? contextUsed
+      : contextSize;
+  const cached = mapped.prompt_tokens_details.cached_tokens;
+  const cacheShare = promptTokens > 0 ? cached / promptTokens : 0;
+  return {
+    ...mapped,
+    prompt_tokens: limit,
+    total_tokens: limit + mapped.completion_tokens,
+    prompt_tokens_details: {
+      ...mapped.prompt_tokens_details,
+      cached_tokens: Math.round(limit * cacheShare),
+      impossible_tokens: promptTokens - limit,
+    },
+  };
+}

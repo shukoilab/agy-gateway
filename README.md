@@ -157,13 +157,18 @@ pnpm run dev            # watch mode (env must be loaded, see above)
 pnpm run build && pnpm run start   # compile + run dist/
 ```
 
-#### Production daemon (PM2 + Bun)
+#### Production daemon (PM2)
 
-Build `dist/` first, then start with `bun` as the PM2 interpreter. Environment must already be exported or loaded:
+`dist/index.js` loads `.env` itself via `dotenv` (`override: true`), so it does **not** matter which
+interpreter PM2 picks — Node and Bun behave identically:
 
 ```bash
-pnpm run build && pm2 start dist/index.js --interpreter bun --name agy-gateway
+pnpm run build && pm2 start dist/index.js --name agy-gateway
 ```
+
+Add `--interpreter bun` if you prefer Bun; the result is the same. Values in `.env` override the
+ambient environment (a stale `LOG_LEVEL=debug` restored by PM2 from an old dump cannot win), and any
+value it overrides is reported once at startup with an `overridden: [...]` warning.
 
 ### 5. Smoke Test
 

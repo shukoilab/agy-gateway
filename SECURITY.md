@@ -5,9 +5,8 @@
 Security updates are provided for the latest release on the main branch.
 
 | Version | Supported |
-| :--- | :--- |
-| `1.0.x` | Yes |
-| `< 1.0.0` | No |
+| :------ | :-------- |
+| `4.0.x` | Yes       |
 
 ## Threat Model & Architectural Controls
 

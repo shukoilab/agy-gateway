@@ -25,7 +25,7 @@ import {
   type OpenAIToolCall,
 } from "../../types/openai.js";
 import { classifyResumeFailure, type MetricsRegistry } from "../metrics.js";
-import { mapAcpUsageToOpenAI, SseWriter } from "../streaming/sse-writer.js";
+import { clampUsageToContext, mapAcpUsageToOpenAI, SseWriter } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
 import { assertUpstreamProducedOutput, isUpstreamFailureBanner } from "../turn-outcome.js";
 
@@ -504,11 +504,17 @@ export async function handleChatCompletions(
       content: accumulatedContent,
     });
 
-    const usage = mapAcpUsageToOpenAI(turnResult.outcome?.usage);
+    // `agy` can report a prompt larger than the window it advertises; bound it before it reaches
+    // API `usage` or the metrics counters (verified: 1,627,658 tokens on a 1,048,576 window).
+    const usage = clampUsageToContext(
+      mapAcpUsageToOpenAI(turnResult.outcome?.usage),
+      activeWorker.contextSize,
+      activeWorker.contextUsed,
+    );
     metrics.recordRoute(route);
     metrics.recordUsage(
-      turnResult.outcome?.usage?.inputTokens ?? 0,
-      turnResult.outcome?.usage?.cachedReadTokens ?? 0,
+      usage.prompt_tokens - usage.prompt_tokens_details.cached_tokens,
+      usage.prompt_tokens_details.cached_tokens,
       usage.completion_tokens,
     );
 

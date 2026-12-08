@@ -287,6 +287,36 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(body.error.type).toBe("rate_limit_error");
   });
 
+  it("bounds an impossible upstream usage instead of billing it to the client", async () => {
+    // Live defect (session local-4e434837, gemini-4-hydrogen): one `tool_resume` turn reported
+    // prompt_tokens 1,627,658 / cached_tokens 1,493,304 on a 1,048,576 window while the same worker
+    // tracked `used: 129,175`. Left unclamped it became the client's `usage` and the `/metrics`
+    // totals. The fake reports 1,627,658 prompt tokens with no `usage_update` in its request.
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-4-hydrogen",
+        messages: [{ role: "user", content: "IMPOSSIBLE_USAGE" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      usage: {
+        prompt_tokens: number;
+        total_tokens: number;
+        completion_tokens: number;
+        prompt_tokens_details: { cached_tokens: number; impossible_tokens?: number };
+      };
+    };
+    expect(body.usage.prompt_tokens).toBeLessThanOrEqual(1_048_576);
+    expect(body.usage.prompt_tokens_details.impossible_tokens).toBe(
+      1_627_658 - body.usage.prompt_tokens,
+    );
+    // Output tokens are never bounded by the input window.
+    expect(body.usage.completion_tokens).toBe(16_518);
+  });
+
   it("fails a banner appended to real text instead of ending a silent 200", async () => {
     // A banner that follows an answer cannot be recognised per chunk (the sniff is anchored); the
     // commit-time guard must still tell the client, and a stream already sent reports it in-band.

@@ -154,6 +154,8 @@ export interface OpenAIUsage {
   prompt_tokens_details: {
     cached_tokens: number;
     audio_tokens: number;
+    /** Prompt tokens `agy` reported above the context window it advertised; never sent as a real prompt. */
+    impossible_tokens?: number;
   };
   completion_tokens_details: {
     reasoning_tokens: number;

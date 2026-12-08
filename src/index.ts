@@ -1,9 +1,29 @@
 #!/usr/bin/env node
+import { resolve } from "node:path";
+import dotenv from "dotenv";
+
+/**
+ * Load `.env` explicitly, under any interpreter.
+ * @rationale Bun autoloads `.env` while Node does not, and the project had no `dotenv` at all.
+ *   Verified live: `node dist/index.js` fell back to schema defaults (`PORT=8787`,
+ *   `LOG_LEVEL=info`) while `bun dist/index.js` honoured the file (`PORT=8182`). Worse, an ignored
+ *   `GATEWAY_API_KEY` leaves `if (config.GATEWAY_API_KEY)` false, which disables authentication
+ *   silently — so "works, but ignored the file" was a security regression, not a cosmetic one.
+ *   `override: true` is deliberate (verified against `dotenv@18.0.10` types: `DotenvConfigOptions`
+ *   defaults to first-wins, i.e. the same trap Bun has): the file is the operator's intent, so it
+ *   must win over a stale variable a process manager restored from an old dump (`LOG_LEVEL=debug`
+ *   from PM2's dump while the file said `error`). `quiet` suppresses dotenv's version banner.
+ * @invariants Never throws (a missing `.env` is normal and defaults apply); must run before
+ *   `loadConfig()` so the schema validates the file's values.
+ */
+dotenv.config({ path: resolve(process.cwd(), ".env"), override: true, quiet: true });
+
 import { ModelsDevCatalog } from "./acp/catalog.js";
 import { ModelRegistry } from "./acp/models.js";
 import { WorkerPool } from "./acp/pool.js";
 import { ensureAgentProfile, resolveProfileDir } from "./acp/profile.js";
 import { loadConfig } from "./config.js";
+import { findEnvShadowing } from "./env-audit.js";
 import { MetricsRegistry } from "./http/metrics.js";
 import { GatewayHttpServer } from "./http/server.js";
 import { ReverseMcpBridge } from "./mcp/bridge.js";
@@ -17,6 +37,15 @@ import { createLogger } from "./utils/logger.js";
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL);
+  // `.env` wins over the ambient environment (`override: true`), so a variable exported on purpose
+  // would be ignored silently. Report the overridden values once at startup.
+  const overridden = findEnvShadowing(resolve(process.cwd(), ".env"), process.env);
+  if (overridden.length > 0) {
+    logger.warn(
+      { overridden },
+      "ambient environment values were overridden by `.env` (the file is authoritative)",
+    );
+  }
   const modelRegistry = new ModelRegistry();
   const catalog = new ModelsDevCatalog(config, logger);
   modelRegistry.setCatalog(catalog);

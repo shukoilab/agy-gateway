@@ -246,6 +246,38 @@ rl.on("line", (line) => {
         return;
       }
 
+      if (text.includes("IMPOSSIBLE_USAGE")) {
+        // Reproduces the live `gemini-4-hydrogen` defect: `agy` reports 1,627,658 prompt tokens for a
+        // single request on a model whose own `usage_update` says `used: 1200 / size: 1048576`.
+        // The gateway must bound that before it reaches the client's `usage`.
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "bounded" },
+            },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            stopReason: "end_turn",
+            usage: {
+              inputTokens: 134354,
+              cachedReadTokens: 1493304,
+              outputTokens: 16518,
+              thoughtTokens: 0,
+              totalTokens: 1644176,
+            },
+          },
+        });
+        return;
+      }
+
       if (text.includes("QUOTA_BANNER")) {
         // Shape verified in the `agy` 1.5.25 binary: `end_turn\n⚠ %s\n`, i.e. the transport error
         // arrives as ordinary assistant content with zero billed usage.

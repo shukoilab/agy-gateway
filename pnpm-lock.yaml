@@ -178,6 +178,9 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: ^2.12.0
         version: 2.12.0(zod@4.6.7)
+      dotenv:
+        specifier: ^18.0.10
+        version: 18.0.10
       gpt-tokenizer:
         specifier: ^4.1.2
         version: 4.1.2
@@ -733,6 +736,11 @@ packages:
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
+
+  dotenv@18.0.10:
+    resolution: {integrity: sha512-89FAA1xchzK2mxVWdr5F/0rldwiueXs6zJM86rO66EzekR1iBdiXRthyG+m5GvkJaFH3C2LESzamTkgndmLT2A==}
+    engines: {node: '>=12'}
+    hasBin: true
 
   es-module-lexer@2.3.2:
     resolution: {integrity: sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==}
@@ -1358,6 +1366,8 @@ snapshots:
   chai@6.3.0: {}
 
   detect-libc@2.1.2: {}
+
+  dotenv@18.0.10: {}
 
   es-module-lexer@2.3.2: {}
 
