@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.25] - 2026-12-12
+
+### Fixed
+- **MCP Bridge Tool Calls Are No Longer Rejected As "user denied permission":** On `agy` 1.5.29 a `session/request_permission` for a gateway-proxied tool arrives as `name: "call_mcp_tool"` (verified live: `kind: "execute"`, `title: "MCP Tool ctx_execute"`) and the real identity lives in `rawInput: { ServerName: "bridge", ToolName: "ctx_execute", Arguments: {...} }`. The gate still matched a `mcp_bridge_` prefix, and because of a `name ? ... : title` ternary it never consulted `title` when a name was present — so every bridge call was answered with `reject_once`. `agy` logged `Tool confirmation ... step 2 (type=*gemini_coder_go_proto.Step_Generic approved=false)` and the model reported `permission check failed for mcp "bridge/ctx_execute": user denied permission`, which is what a user saw when asked to inspect a directory outside the sandbox (`SANDBOX_CWD` is `/tmp/agy-gateway-sandbox`, so all project work goes through the bridge). Proof of the defect: the same request pre-fix returned `finish_reason: "stop"` with empty content, and the loopback server's `tools/call` counter stayed at zero — the call never reached it. The gate now accepts the verified bridge identity from `rawInput` (`ServerName` must equal the shared `MCP_BRIDGE_SERVER_NAME`, `ToolName` non-empty), keeps the legacy `mcp_bridge_*` name/title path for older `agy`, and still denies a bare `call_mcp_tool` with no identity and any foreign `ServerName`. Verified after the fix: the same request returns `finish_reason: "tool_calls"` for `ctx_execute {"code":"pwd"}` and the resumed turn answers; an external-directory inspection of `/media/shukoi/DATA/img/soccer` completes end to end; built-in file tools still answer "not permitted to invoke built-in filesystem tools".
+
 ## [4.0.24] - 2026-12-08
 
 ### Fixed

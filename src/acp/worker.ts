@@ -7,6 +7,7 @@ import { RequestValidationError } from "../canonical/normalize.js";
 import { enforcePromptBudget, PROMPT_BUDGET_TOKENS } from "../canonical/prompt-budget.js";
 import type { GatewayConfig } from "../config.js";
 import type { AcpUsagePayload } from "../http/streaming/sse-writer.js";
+import { MCP_BRIDGE_SERVER_NAME } from "../mcp/protocol.js";
 import type { ThoughtLevel } from "../types/canonical.js";
 import type { ModelRegistry } from "./models.js";
 import { evaluatePermissionRequest } from "./permission.js";
@@ -415,7 +416,7 @@ export class AgyWorker {
     if (!this.ctx) throw new Error("Worker not initialized");
 
     const mcpServers = options.mcpUrl
-      ? [{ type: "http" as const, name: "bridge", url: options.mcpUrl, headers: [] }]
+      ? [{ type: "http" as const, name: MCP_BRIDGE_SERVER_NAME, url: options.mcpUrl, headers: [] }]
       : [];
 
     const sessionRes = (await this.ctx.request(acp.methods.agent.session.new, {
@@ -488,7 +489,7 @@ export class AgyWorker {
     if (!this.ctx) throw new Error("Worker not initialized");
 
     const mcpServers = options.mcpUrl
-      ? [{ type: "http" as const, name: "bridge", url: options.mcpUrl, headers: [] }]
+      ? [{ type: "http" as const, name: MCP_BRIDGE_SERVER_NAME, url: options.mcpUrl, headers: [] }]
       : [];
 
     const controller = new AbortController();

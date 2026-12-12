@@ -1,4 +1,12 @@
 /**
+ * @purpose Name of the per-worker loopback MCP server registered with `agy`.
+ * @rationale Shared by session creation and the permission gate: if the two literals diverge, every
+ *   bridge tool call is denied as foreign while still looking correctly configured.
+ * @invariants Referenced by `Worker.createSession`/`resumeSession` and `evaluatePermissionRequest`.
+ */
+export const MCP_BRIDGE_SERVER_NAME = "bridge";
+
+/**
  * @purpose How long a worker's tool batch must stay quiet before it is considered complete.
  * @rationale The MCP transport gives no batch boundary — every `tools/call` is its own HTTP request
  *   — so a "batch" is only observable as a quiescent period. This is a transport settle time, not a
