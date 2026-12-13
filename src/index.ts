@@ -28,6 +28,7 @@ import { MetricsRegistry } from "./http/metrics.js";
 import { GatewayHttpServer } from "./http/server.js";
 import { ReverseMcpBridge } from "./mcp/bridge.js";
 import { LoopbackMcpServer } from "./mcp/server.js";
+import { warmupTokenCount } from "./usage/token-count.js";
 import { createLogger } from "./utils/logger.js";
 
 /**
@@ -37,6 +38,8 @@ import { createLogger } from "./utils/logger.js";
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL);
+  // Load the `gemma3` tokenizer in the background: local usage counting awaits it per request.
+  void warmupTokenCount();
   // `.env` wins over the ambient environment (`override: true`), so a variable exported on purpose
   // would be ignored silently. Report the overridden values once at startup.
   const overridden = findEnvShadowing(resolve(process.cwd(), ".env"), process.env);

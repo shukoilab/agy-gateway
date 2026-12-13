@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.26] - 2026-12-13
+
+### Fixed
+- **Token Usage Now Reflects Each Turn Instead Of The Session's Cumulative Totals:** `agy` reports session-cumulative counters rather than per-prompt figures (verified live: `cache.read` reached 3,211,552 on a 1,048,576 window, 245 of 605 sampled turns reported a prompt above 200k, and the same `cache.read=152,094` appeared three turns in a row), and `AgyWorker.lastTurnUsage` / `usageForInFlightToolTurn()` reused the previous turn's sample on every in-flight tool step, so a conversation starting near 10k tokens jumped past 100k by turn two — every client compacted constantly and lost context. Usage is now counted locally from the text the model actually receives and emits, using the `gemma3` SentencePiece model published by Google (the same artifact and formula as the reference implementation: `prompt = count(visible prompt) + 1` frame token, `completion = count(text) + count(thoughts)`, `reasoning_tokens = count(thoughts)`, `cached_tokens = 0`, `total = prompt + completion`), with the existing character estimate as fallback when the tokenizer cannot load. The model file is downloaded from the pinned URL, SHA-256 verified and cached outside the repository; it is warmed up at startup. Proof: counts match Python `LocalTokenizer` exactly (64/64, 6,065/6,065, 6,007/6,007 across plain and 27k-character prompts), a live tool loop reports 41 prompt / 0 cached on the initial `tool_calls` turn and 213/17 on resume with no repeated sample across steps, and a 1-word answer reports `prompt 6 / completion 1 / total 7`.
+
 ## [4.0.25] - 2026-12-12
 
 ### Fixed

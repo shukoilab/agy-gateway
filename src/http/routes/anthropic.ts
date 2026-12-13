@@ -15,9 +15,11 @@ import { extractToolTurn } from "../../canonical/tool-turn.js";
 import { anthropicMessageRequestSchema } from "../../types/anthropic.js";
 import type { CanonicalMessage, RouteType } from "../../types/canonical.js";
 import type { FinishReason, OpenAIToolCall } from "../../types/openai.js";
+import { ensureTokenizer } from "../../usage/token-count.js";
+import { buildVisibleUsage } from "../../usage/visible-usage.js";
 import { classifyResumeFailure } from "../metrics.js";
 import { AnthropicSseWriter } from "../streaming/anthropic-sse-writer.js";
-import { clampUsageToContext, mapAcpUsageToOpenAI } from "../streaming/sse-writer.js";
+import { clampUsageToContext } from "../streaming/sse-writer.js";
 import { StreamGuard } from "../streaming/stream-guard.js";
 import {
   anthropicToOpenAIRequest,
@@ -50,6 +52,8 @@ export async function handleAnthropicMessages(
 
   const openAiReq = anthropicToOpenAIRequest(parsed.data, config);
   const icr = await normalizeRequest(openAiReq, config);
+  // Usage is counted locally, so the tokenizer must be ready before the response is finalized.
+  await ensureTokenizer();
 
   if (!modelRegistry.hasModel(icr.model)) {
     throw new RequestValidationError(
@@ -277,13 +281,12 @@ export async function handleAnthropicMessages(
         // (verified: 515-step session, all steps reporting zero usage). Trigger the check here as
         // well; `compact()` bails when a prompt is still active, so this is safe while suspended.
         maybeCompactWorker(activeWorker, pool, config);
-        // `session/prompt` has not returned yet, so there is no `outcome`; `agy` reports the
-        // turn's usage on that response but the client must not wait for it. Report the previous
-        // sample instead of a silent zero (see `AgyWorker.lastTurnUsage`).
+        // `session/prompt` has not returned yet, so there is no `outcome`; the route computes this
+        // turn's usage from the visible prompt and streamed text instead of reusing `agy`'s
+        // session-cumulative counters.
         resolveTurn({
           finishReason: "tool_calls",
           toolCalls: calls,
-          outcome: { stopReason: "tool_calls", usage: activeWorker.usageForInFlightToolTurn() },
         });
       },
       () => {
@@ -400,8 +403,10 @@ export async function handleAnthropicMessages(
       content: accumulatedContent,
     });
 
+    // `agy` reports session-cumulative counters (up to 3.2M cached tokens on a 1M window), so the
+    // usage is counted from the visible prompt and this turn's streamed text instead.
     const openAiUsage = clampUsageToContext(
-      mapAcpUsageToOpenAI(turnResult.outcome?.usage),
+      buildVisibleUsage(icr, accumulatedContent, accumulatedThought),
       activeWorker.contextSize,
       activeWorker.contextUsed,
     );

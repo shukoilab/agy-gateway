@@ -204,9 +204,14 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(d2.choices[0].finish_reason).toBe("stop");
     expect(d2.choices[0].message.content).toContain('{"tempC":30}');
     expect(d2.choices[0].message.reasoning_content).toBe("Thinking about result...");
-    expect(d2.usage.prompt_tokens).toBe(15200);
-    expect(d2.usage.prompt_tokens_details.cached_tokens).toBe(15000);
-    expect(d2.usage.completion_tokens).toBe(50);
+    // Usage is counted from the visible request, never from `agy`'s session-cumulative counters
+    // (the fake reports 15,200 prompt / 15,000 cached tokens for this tiny transcript).
+    expect(d2.usage.prompt_tokens).toBeGreaterThan(0);
+    expect(d2.usage.prompt_tokens).toBeLessThan(1_000);
+    expect(d2.usage.prompt_tokens_details.cached_tokens).toBe(0);
+    expect(d2.usage.completion_tokens).toBeGreaterThan(0);
+    expect(d2.usage.completion_tokens_details.reasoning_tokens).toBeGreaterThan(0);
+    expect(d2.usage.total_tokens).toBe(d2.usage.prompt_tokens + d2.usage.completion_tokens);
 
     // Follow-up user turn after tool_resume hits Route 2 (warm_hit) on the exact same worker,
     // even if the client re-serializes assistant tool_calls arguments with extra whitespace.
@@ -238,8 +243,6 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(r3.status).toBe(200);
     expect(r3.headers.get("x-agy-route")).toBe("warm_hit");
     expect(r3.headers.get("x-agy-worker-id")).toBe(workerId);
-    expect(d2.usage.completion_tokens_details.reasoning_tokens).toBe(10);
-    expect(d2.usage.total_tokens).toBe(15250);
   });
 
   it("streams SSE chunks with include_usage and [DONE], and destroys dirty worker on abort", async () => {
@@ -287,11 +290,11 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
     expect(body.error.type).toBe("rate_limit_error");
   });
 
-  it("bounds an impossible upstream usage instead of billing it to the client", async () => {
+  it("ignores an impossible upstream usage instead of billing it to the client", async () => {
     // Live defect (session local-4e434837, gemini-4-hydrogen): one `tool_resume` turn reported
     // prompt_tokens 1,627,658 / cached_tokens 1,493,304 on a 1,048,576 window while the same worker
-    // tracked `used: 129,175`. Left unclamped it became the client's `usage` and the `/metrics`
-    // totals. The fake reports 1,627,658 prompt tokens with no `usage_update` in its request.
+    // tracked `used: 129,175`. Usage is now counted from the visible text, so the upstream figure
+    // cannot reach the client or `/metrics` at all.
     const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -309,12 +312,12 @@ describe("Pattern C End-to-End Transport & Zed Fingerprint Integration", () => {
         prompt_tokens_details: { cached_tokens: number; impossible_tokens?: number };
       };
     };
-    expect(body.usage.prompt_tokens).toBeLessThanOrEqual(1_048_576);
-    expect(body.usage.prompt_tokens_details.impossible_tokens).toBe(
-      1_627_658 - body.usage.prompt_tokens,
-    );
-    // Output tokens are never bounded by the input window.
-    expect(body.usage.completion_tokens).toBe(16_518);
+    expect(body.usage.prompt_tokens).toBeLessThan(50);
+    expect(body.usage.prompt_tokens_details.cached_tokens).toBe(0);
+    expect(body.usage.prompt_tokens_details.impossible_tokens).toBeUndefined();
+    // The upstream reported 16,518 output tokens for the one-word answer "bounded".
+    expect(body.usage.completion_tokens).toBeLessThan(50);
+    expect(body.usage.total_tokens).toBe(body.usage.prompt_tokens + body.usage.completion_tokens);
   });
 
   it("fails a banner appended to real text instead of ending a silent 200", async () => {
